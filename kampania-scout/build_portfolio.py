@@ -206,11 +206,13 @@ for k in CAREER:
                      "Robertörsf OK (Sweden)" if k == "en" else "Robertörsf OK (Szwecja)")
 
 GRADS = [("Jakub Moder", "Feyenoord Rotterdam", "€10m"), ("Michał Skóraś", "KAA Gent", "€4m"),
-         ("Tymoteusz Puchacz", "Sabah FK", "€1.5m"), ("Patryk Janasik", "Śląsk Wrocław", "€450k"),
-         ("Kacper Chodyna", "Legia Warsaw", "€400k"), ("Kamil Jóźwiak", "Jagiellonia Białystok", "€400k"),
-         ("Dawid Kurminowski", "Lechia Gdańsk", "€250k"), ("Serafin Szota", "Arka Gdynia", "€250k"),
-         ("Oskar Krzyżak", "Polonia Bytom", "€200k"), ("Paweł Tupaj", "Chrobry Głogów", "€200k"),
-         ("Marek Mróz", "Polonia Warsaw", "€150k"), ("Kacper Trelowski", "RKS Raków Częstochowa", "")]
+         ("Bartosz Mrozek", "Lech Poznań", "€2.8m"), ("Tymoteusz Puchacz", "Sabah FK", "€1.5m"),
+         ("Mateusz Skrzypczak", "Lech Poznań", "€1.5m"), ("Kacper Chodyna", "Legia Warsaw", "€400k"),
+         ("Kamil Jóźwiak", "Jagiellonia Białystok", "€400k"), ("Jakub Budnicki", "Polonia Warsaw", "€300k"),
+         ("Serafin Szota", "Arka Gdynia", "€250k"), ("Patryk Janasik", "Polonia Warsaw", "€250k"),
+         ("Dawid Kurminowski", "Kalamata FC (Greece)", "€230k"), ("Oskar Krzyżak", "Polonia Bytom", "€200k"),
+         ("Paweł Tupaj", "Chrobry Głogów", "€200k"), ("Marek Mróz", "Polonia Warsaw", "€150k"),
+         ("Bartosz Szczepankiewicz", "Lechia Gdańsk", ""), ("Kacper Trelowski", "RKS Raków Częstochowa", "")]
 
 CSS = f"""
 @page {{ size: 210mm 297mm; margin: 0 }}
@@ -252,8 +254,8 @@ table.t td:nth-child(2){{font-weight:600;color:{NAVY}}}
 .card{{border:1px solid #dde2ee;border-radius:2mm;padding:5mm 4.5mm;border-top:2px solid {GOLD}}}
 .card b{{display:block;color:{NAVY};margin-bottom:1mm;font-size:11.5pt}}
 .card span{{font-size:10pt;color:#4a556f}}
-.gr{{display:grid;grid-template-columns:1fr 1fr 1fr;gap:3mm;margin-top:5mm}}
-.g{{background:{NAVY};color:#fff;border-radius:2mm;padding:4mm;border-top:2px solid {GOLD};min-height:34mm}}
+.gr{{display:grid;grid-template-columns:1fr 1fr 1fr;gap:3mm;margin-top:4mm}}
+.g{{background:{NAVY};color:#fff;border-radius:2mm;padding:4mm;border-top:2px solid {GOLD};min-height:30mm}}
 .g b{{display:block;font-size:12pt}}
 .g span{{display:block;font-size:9.5pt;color:#aebad3;margin-top:.5mm}}
 .g em{{display:block;font-style:normal;color:{GOLD};font-weight:700;font-size:17pt;margin-top:3mm}}
