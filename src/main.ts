@@ -24545,6 +24545,45 @@ function znajdzKlubPoNazwieTM(nazwaTM){
 
 // Rozbiór wklejki z profilu agencji: nagłówek „### AGENCJA: nazwa | adres ###" i po jednym
 // zawodniku w linijce.
+// SUROWA WKLEJKA TABELI ZE STRONY AGENCJI — bez zakładki, samym zaznaczeniem myszą.
+//
+// Zgłoszenie (04.12.2026): „nie rozpoznaje zawodników skopiowanych z transfermarkt". Okno czytało
+// wyłącznie format zakładki (pola rozdzielone „|"), a przy zaznaczeniu myszą dostawało układ
+// tabeli — i kolumna z klubem trafiała w puste miejsce. Osiemdziesięciu zawodników lądowało wtedy
+// w kubełku „bez odczytanego klubu", a komunikat radził przełączyć widok na „Szczegółowo", co
+// niczego nie zmieniało. Zła rada jest gorsza niż brak rady.
+//
+// Jeden zawodnik zajmuje w tej tabeli TRZY linijki:
+//   Adam Hlozek<TAB>Adam Hlozek        ← nazwisko, dwa razy (zdjęcie i tekst)
+//   Środkowy napastnik                  ← pozycja
+//   <TAB>Czechy<TAB>24<TAB>TSG 1899 Hoffenheim<TAB>2029<TAB>10,0 mln.€
+//
+// Klub poznajemy po tym, że stoi TUŻ PRZED rokiem kontraktu. To jedyny pewny punkt zaczepienia:
+// nazwa klubu sama bywa liczbą („TSG 1899 Hoffenheim"), więc szukanie „pierwszej czwórki cyfr"
+// wycięłoby pół nazwy. Tabulatory trzymają komórki osobno i to one ratują sprawę.
+function parseAgencySquadRaw(text){
+  // Wklejka z czatu albo z edytora niesie odnośniki w nawiasach — zostawiamy sam tekst.
+  const czysc = (s)=> String(s||'').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\u00a0/g, ' ').trim();
+  const linie = String(text||'').split(/\r?\n/).map(czysc);
+  const ROK = /^(19|20)\d{2}$/;
+  const zawodnicy = [];
+  for(let i = 2; i < linie.length; i++){
+    const kom = linie[i].split('\t').map(x=>x.trim());
+    const iRok = kom.findIndex((x,j)=> j > 0 && ROK.test(x));
+    if(iRok < 2) continue;
+    const klub = kom[iRok-1];
+    const wiek = /^\d{1,2}$/.test(kom[iRok-2]) ? parseInt(kom[iRok-2],10) : null;
+    if(!klub || wiek == null) continue;
+    const ostatnia = kom[kom.length-1] || '';
+    const pozycja = linie[i-1] || '';
+    // Nazwisko stoi dwie linijki wyżej i jest powtórzone — bierzemy pierwsze wystąpienie.
+    const nazwa = (linie[i-2] || '').split('\t').map(x=>x.trim()).filter(Boolean)[0] || '';
+    if(!nazwa || nazwa.length < 3 || nazwa.length > 60) continue;
+    zawodnicy.push({ nazwa, wiek, klub, pozycja, wartosc: ostatnia.includes('€') ? ostatnia : '' });
+  }
+  return zawodnicy;
+}
+
 function parseAgencySquadPaste(text){
   const linie = String(text||'').split(/\r?\n/);
   let agencja = '', link = '';
@@ -24560,6 +24599,10 @@ function parseAgencySquadPaste(text){
       return;
     }
     if(/^###/.test(s)) return;
+    // Format zakładki ma pola rozdzielone „|". Bez tego warunku każda linijka surowej tabeli
+    // uchodziła za zawodnika o nazwisku „Środkowy napastnik" i bez klubu — a wtedy odczyt
+    // tabeli nigdy nie dostawał swojej kolei.
+    if(!s.includes('|')) return;
     const cz = s.split('|').map(x=>x.trim());
     const nazwa = cz[0];
     if(!nazwa || nazwa.length < 3 || nazwa.length > 60) return;
@@ -24577,6 +24620,8 @@ function parseAgencySquadPaste(text){
         : ((cz[3] && cz[3].includes('€')) ? cz[3] : '')
     });
   });
+  // Zakładka nic nie dała — spróbujmy odczytać surową tabelę zaznaczoną myszą.
+  if(!zawodnicy.length) return { agencja, link, zawodnicy: parseAgencySquadRaw(text) };
   return {agencja, link, zawodnicy};
 }
 
