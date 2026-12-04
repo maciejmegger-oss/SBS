@@ -213,7 +213,7 @@ GRADS = [("Jakub Moder", "Feyenoord Rotterdam", "€10m"), ("Michał Skóraś", 
          ("Serafin Szota", "Arka Gdynia", "€250k"), ("Patryk Janasik", "Polonia Warsaw", "€250k"),
          ("Dawid Kurminowski", "Kalamata FC (Greece)", "€230k"), ("Oskar Krzyżak", "Polonia Bytom", "€200k"),
          ("Paweł Tupaj", "Chrobry Głogów", "€200k"), ("Marek Mróz", "Polonia Warsaw", "€150k"),
-         ("Bartosz Szczepankiewicz", "Lechia Gdańsk", ""), ("Kacper Trelowski", "RKS Raków Częstochowa", "€700k")]
+         ("Bartosz Szczepankiewicz", "Lechia Gdańsk", "")]
 
 CSS = f"""
 @page {{ size: 210mm 297mm; margin: 0 }}
