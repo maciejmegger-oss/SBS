@@ -26025,7 +26025,11 @@ const ETYKIETY_TM = {
   faks:    ['Faks', 'Fax', 'Telefaks'],
   email:   ['E-mail', 'Email', 'E-Mail', 'Mail', 'Adres e-mail'],
   www:     ['Online', 'Website', 'Web', 'Strona', 'Homepage', 'Internet'],
-  naglowek:['Address', 'Adres', 'Contact', 'Kontakt', 'Anschrift'],
+  // Nagłówki i sekcje, które STOJĄ BEZ DWUKROPKA, a mimo to kończą wartość poprzedniego pola.
+  // Bez „Key Facts" strona agencji wsiąkała w pole „Online": z adresu „sport-invest.cz" robiło się
+  // „sport-invest.cz Key Facts Players: 70 Players 1st tier: 42 Total market value: 76,8 mln.€".
+  naglowek:['Address', 'Adres', 'Contact', 'Kontakt', 'Anschrift', 'Key Facts', 'Kluczowe fakty',
+            'Social Media Links', 'Rumors', 'Plotki', 'Total market value', 'Players'],
 };
 const WSZYSTKIE_ETYKIETY = Object.values(ETYKIETY_TM).flat()
   // Od najdłuższej, żeby „ZIP, location" wygrało z samym „ZIP" i nie zostawiło ogona „, location".
@@ -26290,23 +26294,27 @@ UNIDOS | info@unidos.com.pl" style="font-size:11.5px;font-family:monospace;">${e
               <td style="font-size:12px;">${esc([w.agencja.city, w.agencja.country].filter(Boolean).join(', ') || '—')}</td>
               <td style="font-size:11px;color:var(--ink-soft);">to samo już jest</td>
             </tr>`).join('')}
-            ${nieznane.map(w=>`<tr style="opacity:.75;">
-              <td>${esc(w.nazwa)}</td>
+            ${nieznane.map((w,i)=>`<tr style="opacity:.85;">
+              <td><label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+                <input type="checkbox" class="agencja-nowa-check" data-idx="${i}" checked>
+                <span>${esc(w.nazwa)}</span></label></td>
               <td style="font-size:12px;">${esc(w.email || '—')}</td>
               <td style="font-size:12px;">${esc(w.telefon || '—')}</td>
               <td style="font-size:12px;">${esc(w.www || '—')}</td>
               <td style="font-size:12px;">${esc([w.miasto, w.kraj].filter(Boolean).join(', ') || '—')}</td>
-              <td style="font-size:11px;color:var(--clay-dark);">nie ma takiej agencji</td>
+              <td style="font-size:11px;color:var(--gold-dark);">nowa — założę ją</td>
             </tr>`).join('')}
             </tbody></table>
           </div>
           ${nieznane.length ? `<p class="note" style="margin:8px 0 0;font-size:11.5px;">
-            Nierozpoznane to najczęściej inna pisownia nazwy. Popraw ją we wklejce albo dodaj agencję
-            przyciskiem „+ Nowa agencja" — zgadywać nie będę, bo kontakt wpisany nie tej firmie
-            jest gorszy niż brak kontaktu.</p>` : ''}
+            <strong>Zaznaczone nowe agencje założę razem z kontaktem.</strong> Jeśli któraś to tylko inna
+            pisownia nazwy agencji, którą już masz — odznacz ją i popraw nazwę we wklejce, żeby nie
+            powstał dubel. Dopasowuję po nazwie, więc sama różnica w pisowni wystarczy, żeby firma
+            wyglądała na nową.</p>` : ''}
         </div>
-        ${doZapisu.length ? `<div class="modal-actions" style="justify-content:flex-start;">
-          <button class="gold" data-action="kontakty-agencji-zapisz">Zapisz ${doZapisu.length}</button>
+        ${(doZapisu.length || nieznane.length) ? `<div class="modal-actions" style="justify-content:flex-start;gap:10px;flex-wrap:wrap;">
+          ${doZapisu.length ? `<button class="gold" data-action="kontakty-agencji-zapisz">Uzupełnij ${doZapisu.length}</button>` : ''}
+          ${nieznane.length ? `<button class="gold" data-action="kontakty-agencji-dodaj-nowe">+ Załóż zaznaczone nowe</button>` : ''}
         </div>` : ''}
       ` : ''}
 
@@ -26361,6 +26369,35 @@ UNIDOS | info@unidos.com.pl" style="font-size:11.5px;font-family:monospace;">${e
         return;
       }
       draw();
+    });
+    overlay.querySelectorAll<HTMLElement>('[data-action="kontakty-agencji-dodaj-nowe"]').forEach(b=>b.onclick=async()=>{
+      // ZAKŁADANIE AGENCJI Z RAMKI — dopisane na prośbę z 04.12.2026: „zrób tak, żeby można było
+      // wgrać, jak zczytuję ich dane, i dodanie jej do listy". Wcześniej import świadomie nie
+      // zakładał firm, żeby literówka w nazwie nie robiła dubla. Dlatego nie dzieje się to samo:
+      // każdą nową agencję trzeba zostawić zaznaczoną, a lista pokazuje je przed zapisem.
+      const { nieznane } = podzial();
+      const wybrane = Array.from(overlay.querySelectorAll('.agencja-nowa-check:checked'))
+        .map((c: any)=> nieznane[Number(c.dataset.idx)]).filter(Boolean);
+      if(!wybrane.length){ alert('Nie zaznaczyłeś żadnej nowej agencji.'); return; }
+      const dzis = dzisiaj();
+      wybrane.forEach(w=>{
+        DB.agencies.push({
+          id: uid('AG'), name: w.nazwa, tmLink: '', country: w.kraj || '', city: w.miasto || '',
+          email: w.email || '', phone: w.telefon || '', website: w.www || '', notes: '',
+          licensed: false, logoUrl: '', dateAdded: dzis,
+        } as any);
+      });
+      const ok = await saveAgencies();
+      if(!ok){
+        // Nieudany zapis nie może zostawić agencji w pamięci przeglądarki — po odświeżeniu
+        // i tak by zniknęły, a do tego czasu udawałyby zapisane.
+        wybrane.forEach(w=>{ const i = DB.agencies.findIndex(a=> a.name === w.nazwa && !a.tmLink); if(i >= 0) DB.agencies.splice(i, 1); });
+        alert('Nie udało się zapisać.' + powodNieudanegoZapisu());
+        return;
+      }
+      overlay.remove();
+      render();
+      pokazPotwierdzenie(`Założono ${wybrane.length} ${wybrane.length === 1 ? 'agencję' : 'agencji'} razem z kontaktem.`, 'ok');
     });
     overlay.querySelectorAll<HTMLElement>('[data-action="kontakty-agencji-zapisz"]').forEach(b=>b.onclick=async()=>{
       const { doZapisu } = podzial();
@@ -31263,7 +31300,7 @@ const AKCJE_BEZ_KLIENTA = new Set([
   'delete-rocznik','scal-zawodnikow','save-opis','manage-transfer-history','save-transfer-history',
   'add-club','edit-club','save-club','delete-club','merge-duplicates','merge-go','pokaz-duplikaty',
   'add-agency','edit-agency','save-agency','delete-agency','delete-selected-agencies','unlink-agency',
-  'kontakty-agencji','kontakty-agencji-rozpoznaj','kontakty-agencji-zapisz','kontakty-agencji-szablon',
+  'kontakty-agencji','kontakty-agencji-rozpoznaj','kontakty-agencji-zapisz','kontakty-agencji-szablon','kontakty-agencji-dodaj-nowe',
   'add-agent','edit-agent','save-agent','delete-agent','toggle-agent','agency-migrate',
   'add-setting','del-setting','remove-sponsor','save-tm-url','save-quick-stats',
   // 2. Aktualizacja danych

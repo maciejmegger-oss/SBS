@@ -63,6 +63,35 @@ Telefon: +48 608088339 E-mail: info@unidos.com.pl Online: www.unidos.com.pl`);
   sprawdz("druga odczytana poprawnie", dwie[1] && dwie[1].email === "info@unidos.com.pl", dwie[1]);
 }
 
+console.log("\n0b. Cała ramka skopiowana ze strony, razem ze śmieciami");
+{
+  // Zgłoszenie (04.12.2026): „źle mi wgrało dane". Maciej skopiował CAŁY blok ze strony agencji —
+  // z nagłówkiem, odnośnikami do mediów społecznościowych i sekcją „Key Facts" pod spodem.
+  // Adres strony wsiąkał wtedy razem z „Key Facts Players: 70 … Total market value: 76,8 mln.€",
+  // bo te nagłówki stoją BEZ dwukropka i nie kończyły wartości poprzedniego pola.
+  const surowe = `SPORT INVEST International, a. s.
+Z weryfikacją
+(Z weryfikacją od 6 cze 2023)
+licensed Premium
+Social Media Links Social Media Links Social Media Links
+-
+Address
+Name: SPORT INVEST International, a. s. Street: Hvězdova 1716/2b ZIP, location: 140 00, Praha 4 Country: Czechy
+Contact
+Telefon: - Faks: - E-mail: gunter.bittengel@sport-invest.cz Online: http://www.sport-invest.cz
+Key Facts
+Players: 70 Players 1st tier: 42 Rumors: 3 Total market value: 76,8 mln.€`;
+  const w = parse(surowe);
+  sprawdz("jedna agencja z całego bloku", w.length === 1, w.length);
+  sprawdz("nazwa bez nagłówka i mediów", w[0] && w[0].nazwa === "SPORT INVEST International, a. s.", w[0] && w[0].nazwa);
+  sprawdz("e-mail", w[0] && w[0].email === "gunter.bittengel@sport-invest.cz", w[0] && w[0].email);
+  // To jest sedno poprawki: strona nie może połknąć sekcji „Key Facts".
+  sprawdz("strona czysta, bez Key Facts", w[0] && w[0].www === "http://www.sport-invest.cz", w[0] && w[0].www);
+  sprawdz("kraj", w[0] && w[0].kraj === "Czechy", w[0] && w[0].kraj);
+  sprawdz("miasto bez kodu pocztowego", w[0] && w[0].miasto === "Praha 4", w[0] && w[0].miasto);
+  sprawdz("myślnik przy telefonie to brak", w[0] && w[0].telefon === "", w[0] && w[0].telefon);
+}
+
 console.log("\n1. Kolejność kolumn jest dowolna");
 {
   const a = parse("Pro Sport Manager; biuro@prosportmanager.com; +48 600 100 200; prosportmanager.com")[0];
@@ -158,7 +187,13 @@ console.log("\n5. Zasady importu w aplikacji");
   const kod = wytnij("openKontaktyAgencjiModal", /function openKontaktyAgencjiModal\(\)\{[\s\S]*?\n\}\n\nfunction openAgenciesImportModal/);
   // NAJWAŻNIEJSZE: ten import nie zakłada agencji. Nazwa z literówką ma trafić na listę
   // nierozpoznanych, a nie założyć dubla obok istniejącej firmy.
-  sprawdz("nie tworzy nowych agencji", !/DB\.agencies\.push/.test(kod));
+  // ZMIANA ZASADY (04.12.2026): „zrób tak, żeby można było wgrać, jak zczytuję ich dane,
+  // i dodanie jej do listy". Agencje spoza bazy można teraz założyć — ale nigdy samo z siebie:
+  // każda musi zostać zaznaczona, a lista pokazuje je przed zapisem.
+  sprawdz("nowe agencje zakładane tylko z zaznaczenia",
+    /agencja-nowa-check:checked/.test(kod) && /DB\.agencies\.push/.test(kod));
+  sprawdz("osobny przycisk, nie wspólny z uzupełnianiem", /data-action="kontakty-agencji-dodaj-nowe"/.test(kod));
+  sprawdz("nieudany zapis nie zostawia agencji w pamięci", /DB\.agencies\.splice\(i, 1\)/.test(kod));
   sprawdz("dopasowuje przez wspólną funkcję", /const a = dopasujAgencjeDoNazwy\(w\.nazwa\);/.test(kod));
   // Transfermarkt podaje pełną nazwę firmy („Sports360 GmbH"), a w bazie bywa krótsza.
   sprawdz("najpierw dokładnie, potem bez końcówki prawnej",
