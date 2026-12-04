@@ -25999,7 +25999,88 @@ function openAgencySquadModal(agencyId){
 // e-mail od kogoś. Rozpoznajemy po zawartości, nie po pozycji: komórka z „@" to adres, komórka
 // z „www" albo kropką w domenie to strona, komórka z cyframi i plusem to telefon, najdłuższy
 // pozostały tekst to nazwa agencji.
+// RAMKA KONTAKTOWA Z TRANSFERMARKTU — drugi, zupełnie inny kształt tej samej informacji.
+//
+// Zgłoszenie (04.12.2026): „nie zczytuje danych". I słusznie nie zczytywało: czytnik zakładał
+// jeden wiersz na agencję, a strona agencji na Transfermarkcie daje blok z etykietami, rozbity
+// na kilka linijek, w którym wartości same zawierają spacje:
+//
+//   Address
+//   Name: Sports360 GmbH Street: Schanzenstr. 25 ZIP, location: 51063 , Köln Country: Niemcy
+//   Contact
+//   Telefon: +49 1737686000 Faks: - E-mail: info@sports-360.de Online: www.sports-360.de
+//
+// Rozdzielnikiem nie jest tu żaden znak, tylko NAZWA NASTĘPNEJ ETYKIETY. Wartość „Name" kończy
+// się tam, gdzie zaczyna się „Street", i nie da się tego rozciąć po spacjach ani średnikach.
+//
+// Etykiety bywają w trzech językach naraz (angielskie „Name", niemieckie „Faks", polskie
+// „Kraj"), bo serwis tłumaczy stronę tylko częściowo — więc przyjmujemy wszystkie warianty.
+// Myślnik w wartości („Faks: -") znaczy „brak" i nie jest danymi.
+const ETYKIETY_TM = {
+  nazwa:   ['Name', 'Nazwa'],
+  ulica:   ['Street', 'Straße', 'Strasse', 'Ulica'],
+  miasto:  ['ZIP, location', 'ZIP', 'location', 'Lokalizacja', 'Miasto', 'PLZ, Ort', 'Ort'],
+  kraj:    ['Country', 'Land', 'Kraj'],
+  telefon: ['Telefon', 'Phone', 'Tel'],
+  faks:    ['Faks', 'Fax', 'Telefaks'],
+  email:   ['E-mail', 'Email', 'E-Mail', 'Mail', 'Adres e-mail'],
+  www:     ['Online', 'Website', 'Web', 'Strona', 'Homepage', 'Internet'],
+  naglowek:['Address', 'Adres', 'Contact', 'Kontakt', 'Anschrift'],
+};
+const WSZYSTKIE_ETYKIETY = Object.values(ETYKIETY_TM).flat()
+  // Od najdłuższej, żeby „ZIP, location" wygrało z samym „ZIP" i nie zostawiło ogona „, location".
+  .sort((a, b)=> b.length - a.length);
+const ucieczka = (s)=> String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const WZORZEC_ETYKIET = WSZYSTKIE_ETYKIETY.map(ucieczka).join('|');
+// Nagłówki ramki („Address", „Contact") stoją BEZ dwukropka, więc nie zatrzymują wartości
+// poprzedniego pola. Bez nich „Country: Niemcy" przed wierszem „Contact" czytało się jako
+// kraj „Niemcy Contact". Są też granicą, choć same niczego nie niosą.
+const WZORZEC_NAGLOWKOW = ETYKIETY_TM.naglowek.map(ucieczka).join('|');
+
+function wartoscEtykiety(blok, warianty){
+  for(const et of warianty){
+    // Wartość kończy się na następnej znanej etykiecie albo na końcu bloku.
+    const re = new RegExp(`(?:^|\\s)${ucieczka(et)}\\s*:\\s*([\\s\\S]*?)`
+      + `(?=(?:^|\\s)(?:${WZORZEC_ETYKIET})\\s*:|(?:^|\\s)(?:${WZORZEC_NAGLOWKOW})(?:\\s|$)|$)`, 'i');
+    const m = blok.match(re);
+    if(!m) continue;
+    const v = m[1].replace(/\s+/g, ' ').trim().replace(/[,;]+$/, '').trim();
+    if(v && v !== '-' && v !== '—') return v;
+  }
+  return '';
+}
+
+function parseRamkiTransfermarkt(tekst){
+  const t = String(tekst || '');
+  const etykietaNazwy = ETYKIETY_TM.nazwa.map(ucieczka).join('|');
+  // Każda ramka zaczyna się od „Name:" — to po nim dzielimy wklejkę na agencje, więc można
+  // wkleić kilka ramek naraz, jedna pod drugą.
+  const bloki = t.split(new RegExp(`(?=(?:^|\\s)(?:${etykietaNazwy})\\s*:)`, 'i')).filter(b=> /\S/.test(b));
+  const wynik = [];
+  bloki.forEach(blok=>{
+    const nazwa = wartoscEtykiety(blok, ETYKIETY_TM.nazwa);
+    if(!nazwa) return;
+    const email = wartoscEtykiety(blok, ETYKIETY_TM.email);
+    const telefon = wartoscEtykiety(blok, ETYKIETY_TM.telefon);
+    const www = wartoscEtykiety(blok, ETYKIETY_TM.www);
+    const kraj = wartoscEtykiety(blok, ETYKIETY_TM.kraj);
+    // „51063 , Köln" — kod pocztowy i miasto w jednej wartości. Miastem jest to, co nie jest liczbą.
+    const miasto = wartoscEtykiety(blok, ETYKIETY_TM.miasto)
+      .split(',').map(x=>x.trim()).filter(x=> x && !/^\d[\d\s-]*$/.test(x)).join(' ');
+    if(!email && !telefon && !www && !kraj && !miasto) return;
+    wynik.push({ nazwa, email: email.toLowerCase(), telefon, www, kraj, miasto });
+  });
+  return wynik;
+}
+
 function parseKontaktyAgencji(tekst){
+  // Ramka z Transfermarktu rozpoznaje się po etykiecie „Name:" — i wtedy nie ma sensu próbować
+  // czytać jej jako tabelki, bo w jednej linijce siedzi pięć różnych pól.
+  const etykietaNazwy = ETYKIETY_TM.nazwa.map(ucieczka).join('|');
+  if(new RegExp(`(?:^|\\s)(?:${etykietaNazwy})\\s*:`, 'i').test(String(tekst || ''))){
+    const z_ramki = parseRamkiTransfermarkt(tekst);
+    if(z_ramki.length) return z_ramki;
+  }
   const JAK_EMAIL = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i;
   const JAK_WWW = /^(https?:\/\/|www\.)/i;
   const JAK_TELEFON = /^[+\d][\d\s()+-]{6,}$/;
@@ -26011,7 +26092,7 @@ function parseKontaktyAgencji(tekst){
     if(/^(lp\.?|agencja|nazwa)\b/i.test(surowa) && /e-?mail/i.test(surowa)) return;
     const komorki = surowa.split(/\t|\s*[;|]\s*|\s{2,}/).map(x=>x.trim()).filter(Boolean);
     if(!komorki.length) return;
-    const wpis = { nazwa: '', email: '', telefon: '', www: '' };
+    const wpis = { nazwa: '', email: '', telefon: '', www: '', kraj: '', miasto: '' };
     const reszta = [];
     komorki.forEach(k=>{
       // Adres w nawiasach ostrokątnych — tak wkleja się kontakt z programu pocztowego.
@@ -26040,6 +26121,24 @@ function parseKontaktyAgencji(tekst){
   return wynik;
 }
 
+// DOPASOWANIE NAZWY AGENCJI — Z KOŃCÓWKĄ PRAWNĄ I BEZ NIEJ.
+//
+// Transfermarkt podaje pełną nazwę firmy („Sports360 GmbH"), a w naszej bazie ta sama agencja
+// bywa wpisana krócej („Sports360"). Najpierw szukamy dokładnie, a dopiero potem po nazwie
+// obciętej z formy prawnej — i TYLKO wtedy, gdy pasuje dokładnie jedna agencja. Dwie pasujące
+// to niejednoznaczność, a kontakt wpisany nie tej firmie jest gorszy niż brak kontaktu.
+const KONCOWKI_PRAWNE = /\s+(gmbh|ag|ug|kg|mbh|ltd|limited|llc|inc|corp|bv|b\.v\.|nv|sl|s\.l\.|srl|s\.r\.l\.|spa|s\.p\.a\.|sa|s\.a\.|sp\.?\s*z\s*o\.?\s*o\.?|sp\.\s*j\.|s\.c\.|oy|ab|as|aps)\.?$/i;
+const bezKoncowkiPrawnej = (s)=> importNorm(String(s || '').trim().replace(KONCOWKI_PRAWNE, '').trim());
+
+function dopasujAgencjeDoNazwy(nazwa){
+  const dokladnie = DB.agencies.find(a=> importNorm(a.name) === importNorm(nazwa));
+  if(dokladnie) return dokladnie;
+  const skrocona = bezKoncowkiPrawnej(nazwa);
+  if(!skrocona) return null;
+  const luzniej = DB.agencies.filter(a=> bezKoncowkiPrawnej(a.name) === skrocona);
+  return luzniej.length === 1 ? luzniej[0] : null;
+}
+
 function openKontaktyAgencjiModal(){
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay';
@@ -26051,12 +26150,16 @@ function openKontaktyAgencjiModal(){
   function podzial(){
     const doZapisu = [], bezZmian = [], nieznane = [];
     rozpoznane.forEach(w=>{
-      const a = DB.agencies.find(x=> importNorm(x.name) === importNorm(w.nazwa));
+      const a = dopasujAgencjeDoNazwy(w.nazwa);
       if(!a){ nieznane.push(w); return; }
       const zmiany: any = {};
       if(w.email && (nadpisuj || !a.email) && a.email !== w.email) zmiany.email = w.email;
       if(w.telefon && (nadpisuj || !a.phone) && a.phone !== w.telefon) zmiany.phone = w.telefon;
       if(w.www && (nadpisuj || !a.website) && a.website !== w.www) zmiany.website = w.www;
+      // Kraj i miasto przychodzą z tej samej ramki co adres — w bazie ma je 45 i 2 agencje
+      // odpowiednio, więc szkoda byłoby je wyrzucić tylko dlatego, że pytanie dotyczyło e-maili.
+      if(w.kraj && (nadpisuj || !a.country) && a.country !== w.kraj) zmiany.country = w.kraj;
+      if(w.miasto && (nadpisuj || !a.city) && a.city !== w.miasto) zmiany.city = w.miasto;
       if(Object.keys(zmiany).length) doZapisu.push({ ...w, agencja: a, zmiany });
       else bezZmian.push({ ...w, agencja: a });
     });
@@ -26079,7 +26182,10 @@ function openKontaktyAgencjiModal(){
         <textarea id="kontakty-agencji-wklejka" rows="8" placeholder="Pro Sport Manager; biuro@prosportmanager.com; +48 600 100 200; prosportmanager.com
 Fabryka Futbolu	office@fabrykafutbolu.pl
 UNIDOS | info@unidos.com.pl" style="font-size:11.5px;font-family:monospace;">${esc(wklejka)}</textarea>
-        <div class="note" style="margin-top:5px;font-size:11px;">Kolejność kolumn dowolna — adres poznaję po „@",
+        <div class="note" style="margin-top:5px;font-size:11px;"><strong>Najprościej:</strong> wejdź na stronę agencji
+        na Transfermarkcie, zaznacz ramkę „Address / Contact" i wklej ją tutaj w całości — razem z etykietami
+        „Name:", „E-mail:", „Online:". Możesz wkleić kilka ramek jedna pod drugą.<br>
+        Działa też zwykła tabelka: kolejność kolumn dowolna — adres poznaję po „@",
         stronę po „www", telefon po cyfrach. Rozdzielaj tabulatorem, średnikiem, kreską pionową albo dwiema spacjami.
         Możesz wkleić prosto z Excela.</div>
       </div>
@@ -26099,13 +26205,14 @@ UNIDOS | info@unidos.com.pl" style="font-size:11.5px;font-family:monospace;">${e
             bez zmian <strong>${bezZmian.length}</strong>,
             nierozpoznanych <strong>${nieznane.length}</strong>.</p>
           <div style="max-height:300px;overflow:auto;">
-            <table><thead><tr><th>Agencja</th><th>E-mail</th><th>Telefon</th><th>Strona</th><th></th></tr></thead>
+            <table><thead><tr><th>Agencja</th><th>E-mail</th><th>Telefon</th><th>Strona</th><th>Kraj, miasto</th><th></th></tr></thead>
             <tbody>
             ${doZapisu.map(w=>`<tr>
               <td><strong>${esc(w.agencja.name)}</strong></td>
               <td style="font-size:12px;">${esc(w.zmiany.email || w.agencja.email || '—')}</td>
               <td style="font-size:12px;">${esc(w.zmiany.phone || w.agencja.phone || '—')}</td>
               <td style="font-size:12px;">${esc(w.zmiany.website || w.agencja.website || '—')}</td>
+              <td style="font-size:12px;">${esc([w.zmiany.city || w.agencja.city, w.zmiany.country || w.agencja.country].filter(Boolean).join(', ') || '—')}</td>
               <td style="font-size:11px;color:var(--good);">zapiszę ${esc(Object.keys(w.zmiany).length === 1 ? '1 pole' : Object.keys(w.zmiany).length + ' pola')}</td>
             </tr>`).join('')}
             ${bezZmian.map(w=>`<tr style="opacity:.6;">
@@ -26113,6 +26220,7 @@ UNIDOS | info@unidos.com.pl" style="font-size:11.5px;font-family:monospace;">${e
               <td style="font-size:12px;">${esc(w.agencja.email || '—')}</td>
               <td style="font-size:12px;">${esc(w.agencja.phone || '—')}</td>
               <td style="font-size:12px;">${esc(w.agencja.website || '—')}</td>
+              <td style="font-size:12px;">${esc([w.agencja.city, w.agencja.country].filter(Boolean).join(', ') || '—')}</td>
               <td style="font-size:11px;color:var(--ink-soft);">to samo już jest</td>
             </tr>`).join('')}
             ${nieznane.map(w=>`<tr style="opacity:.75;">
@@ -26120,6 +26228,7 @@ UNIDOS | info@unidos.com.pl" style="font-size:11.5px;font-family:monospace;">${e
               <td style="font-size:12px;">${esc(w.email || '—')}</td>
               <td style="font-size:12px;">${esc(w.telefon || '—')}</td>
               <td style="font-size:12px;">${esc(w.www || '—')}</td>
+              <td style="font-size:12px;">${esc([w.miasto, w.kraj].filter(Boolean).join(', ') || '—')}</td>
               <td style="font-size:11px;color:var(--clay-dark);">nie ma takiej agencji</td>
             </tr>`).join('')}
             </tbody></table>

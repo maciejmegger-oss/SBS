@@ -25,7 +25,43 @@ const wytnij = (nazwa, wzor) => {
 };
 
 const parse = new Function(
-  `${wytnij("parseKontaktyAgencji", /function parseKontaktyAgencji\(tekst\)\{[\s\S]*?\n\}/)}\n return parseKontaktyAgencji;`)();
+  `${[
+    wytnij("ETYKIETY_TM", /const ETYKIETY_TM = \{[\s\S]*?\n\};/),
+    wytnij("WSZYSTKIE_ETYKIETY", /const WSZYSTKIE_ETYKIETY = [\s\S]*?\.sort\([^\n]*\n/),
+    wytnij("ucieczka", /const ucieczka = \(s\)=>[^\n]*\n/),
+    wytnij("WZORZEC_ETYKIET", /const WZORZEC_ETYKIET = [^\n]*\n/),
+    wytnij("WZORZEC_NAGLOWKOW", /const WZORZEC_NAGLOWKOW = [^\n]*\n/),
+    wytnij("wartoscEtykiety", /function wartoscEtykiety\(blok, warianty\)\{[\s\S]*?\n\}/),
+    wytnij("parseRamkiTransfermarkt", /function parseRamkiTransfermarkt\(tekst\)\{[\s\S]*?\n\}/),
+    wytnij("parseKontaktyAgencji", /function parseKontaktyAgencji\(tekst\)\{[\s\S]*?\n\}/),
+  ].join("\n")}\n return parseKontaktyAgencji;`)();
+
+console.log("\n0. Ramka kontaktowa z Transfermarktu");
+{
+  // To jest DOKŁADNIE to, co Maciej wkleił 04.12.2026 i co czytnik odrzucił: blok z etykietami,
+  // rozbity na linijki, w którym rozdzielnikiem jest nazwa następnej etykiety, a nie żaden znak.
+  const ramka = `Address
+Name: Sports360 GmbH Street: Schanzenstr. 25 ZIP, location: 51063 , Köln Country: Niemcy
+Contact
+Telefon: +49 1737686000 Faks: - E-mail: info@sports-360.de Online: www.sports-360.de`;
+  const w = parse(ramka);
+  sprawdz("ramka daje jedną agencję", w.length === 1, w.length);
+  sprawdz("nazwa urwana przed „Street”", w[0] && w[0].nazwa === "Sports360 GmbH", w[0] && w[0].nazwa);
+  sprawdz("e-mail", w[0] && w[0].email === "info@sports-360.de", w[0] && w[0].email);
+  sprawdz("telefon ze spacją w środku", w[0] && w[0].telefon === "+49 1737686000", w[0] && w[0].telefon);
+  sprawdz("strona", w[0] && w[0].www === "www.sports-360.de", w[0] && w[0].www);
+  sprawdz("kraj", w[0] && w[0].kraj === "Niemcy", w[0] && w[0].kraj);
+  // „51063 , Köln" — kod pocztowy odpada, miasto zostaje.
+  sprawdz("miasto bez kodu pocztowego", w[0] && w[0].miasto === "Köln", w[0] && w[0].miasto);
+  // „Faks: -" to brak faksu, a nie faks o numerze „-”.
+  sprawdz("myślnik nie jest danymi", w[0] && w[0].telefon !== "-" && !/-$/.test(w[0].www));
+
+  // Kilka ramek jedna pod drugą — tak się je zbiera, przechodząc po agencjach.
+  const dwie = parse(ramka + "\n" + `Name: Unidos Street: - Country: Polska
+Telefon: +48 608088339 E-mail: info@unidos.com.pl Online: www.unidos.com.pl`);
+  sprawdz("dwie ramki naraz", dwie.length === 2, dwie.length);
+  sprawdz("druga odczytana poprawnie", dwie[1] && dwie[1].email === "info@unidos.com.pl", dwie[1]);
+}
 
 console.log("\n1. Kolejność kolumn jest dowolna");
 {
@@ -96,7 +132,12 @@ console.log("\n5. Zasady importu w aplikacji");
   // NAJWAŻNIEJSZE: ten import nie zakłada agencji. Nazwa z literówką ma trafić na listę
   // nierozpoznanych, a nie założyć dubla obok istniejącej firmy.
   sprawdz("nie tworzy nowych agencji", !/DB\.agencies\.push/.test(kod));
-  sprawdz("dopasowuje po znormalizowanej nazwie", /importNorm\(x\.name\) === importNorm\(w\.nazwa\)/.test(kod));
+  sprawdz("dopasowuje przez wspólną funkcję", /const a = dopasujAgencjeDoNazwy\(w\.nazwa\);/.test(kod));
+  // Transfermarkt podaje pełną nazwę firmy („Sports360 GmbH"), a w bazie bywa krótsza.
+  sprawdz("najpierw dokładnie, potem bez końcówki prawnej",
+    /function dopasujAgencjeDoNazwy\(nazwa\)\{[\s\S]*?importNorm\(a\.name\) === importNorm\(nazwa\)[\s\S]*?bezKoncowkiPrawnej/.test(zrodlo));
+  // Dwie pasujące agencje to niejednoznaczność — wtedy NIE zgadujemy.
+  sprawdz("przy dwóch pasujących nie zgaduje", /luzniej\.length === 1 \? luzniej\[0\] : null/.test(zrodlo));
   sprawdz("nierozpoznane są pokazywane", /nieznane\.push\(w\)/.test(kod));
   // Domyślnie uzupełniamy tylko puste pola — ręcznie wpisany kontakt jest pewniejszy niż wklejka.
   sprawdz("domyślnie tylko puste pola", /\(nadpisuj \|\| !a\.email\)/.test(kod));
