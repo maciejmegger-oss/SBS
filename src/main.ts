@@ -2076,7 +2076,21 @@ async function loadAllInner(){
   const czytaj = async (klucz)=>{
     const start = performance.now();
     try{
-      const wiersz = await storage.get(klucz, true);
+      let wiersz;
+      try{
+        wiersz = await storage.get(klucz, true);
+      }catch(pierwszy){
+        // JEDNO PONOWIENIE — BO PIERWSZE ŻĄDANIE DO UŚPIONEJ BAZY ZWYKLE PADA.
+        //
+        // Zgłoszenie (04.12.2026): „nie chce się uruchomić strona… bardzo długo to trwało, trzeba
+        // było parę razy odświeżyć". Projekt Supabase w darmowym planie usypia po kilku dniach
+        // bez ruchu i budzi się dopiero na pierwsze żądanie — które samo zdąży paść na limicie
+        // czasu. Dotąd każda taka kolekcja lądowała w „nieudanych odczytach" i trzeba było
+        // odświeżać ręcznie, aż baza się rozkręci. Jedno ponowienie po sekundzie załatwia to,
+        // co użytkownik robił dotąd sam, naciskając F5.
+        await new Promise(r=>setTimeout(r, 1200));
+        wiersz = await storage.get(klucz, true);
+      }
       pomiar.push({ kolekcja: klucz.replace('scouting:',''), ms: Math.round(performance.now()-start),
                     kB: Math.round(((wiersz && wiersz.value ? wiersz.value.length : 0)/1024)) });
       return wiersz;
@@ -2585,6 +2599,7 @@ async function loadAllInner(){
 // kończy pracę w tle i wyrenderuje ponownie, gdy skończy (bez ryzyka, że użytkownik zobaczy pustą stronę).
 async function loadAll(){
   let settled = false;
+  wczytywanieTrwa = true;
   // USTAWIENIA MUSZĄ ISTNIEĆ, ZANIM COKOLWIEK SIĘ WYRYSUJE.
   //
   // DB.settings startuje jako null i dostawał wartość dopiero na końcu loadAllInner(). Gdy ładowanie
@@ -2613,6 +2628,10 @@ async function loadAll(){
       try{ render(); }catch(e2){ console.error('render() też się nie powiodło:', e2); }
     }
     settled = true;
+    wczytywanieTrwa = false;
+    // Liczniki pokazywały do tej pory wielokropek, a teraz znają prawdę — także wtedy, gdy
+    // prawdą jest zero. Bez tego przerysowania kafelki stałyby na wielokropku do pierwszego kliknięcia.
+    try{ render(); }catch(e){ /* widok może być w trakcie przebudowy — to nie powod do przerywania startu */ }
   })();
   await Promise.race([loadPromise, timeoutGuard]);
   // Kartoteka jest już w pamięci — jeśli zakładka z ŁNP zdążyła przysłać protokoły, teraz je otwieramy.
@@ -5657,6 +5676,19 @@ async function pobierzTabeleLigowe(liga){
   render();
 }
 
+// ZERO NA LICZNIKU WYGLĄDA JAK UTRATA DANYCH — I DLATEGO GO NIE POKAZUJEMY, DOPÓKI NIE WIEMY.
+//
+// Zgłoszenie (04.12.2026): „sprawdź, dlaczego się nie załadują dane". Dane były na miejscu; baza
+// budziła się po kilku dniach bezczynności, a Dashboard po ośmiu sekundach rysował się z tym, co
+// zdążyło dojść — czyli z pustą kartoteką. Pięć kafelków z zerem to najgorszy możliwy komunikat:
+// wygląda jak skasowana baza, więc człowiek odruchowo odświeża stronę. A odświeżenie PRZERYWA
+// pobieranie w locie i zaczyna wszystko od nowa — im bardziej się ratuje, tym dłużej to trwa.
+//
+// Dopóki wczytywanie trwa, pusty licznik pokazuje wielokropek. Licznik, który zdążył się policzyć,
+// pokazuje swoją liczbę normalnie — czekanie dotyczy tylko tego, czego naprawdę jeszcze nie ma.
+let wczytywanieTrwa = false;
+const licznikStartowy = (n)=> (wczytywanieTrwa && !n) ? '…' : n;
+
 function viewDashboard(){
   const totalClubs = DB.clubs.length;
   const totalPlayers = DB.players.length;
@@ -5688,11 +5720,11 @@ function viewDashboard(){
     </select>
     <span class="note" style="margin-left:6px;">tym nazwiskiem podpisują się Twoje nowe obserwacje i raporty</span></p>
   <div class="grid grid-5" style="margin-bottom:18px;">
-    <div class="stat" data-action="goto-clubs" style="cursor:pointer;" title="Wszystkie kluby w systemie (wszystkie ligi) — kliknij, aby przejść"><div class="num">${totalClubs}</div><div class="lbl">Kluby</div></div>
-    <div class="stat"><div class="num">${totalPlayers}</div><div class="lbl">Zawodnicy</div></div>
-    <div class="stat"><div class="num">${totalObs}</div><div class="lbl">Obserwacje</div></div>
-    <div class="stat"><div class="num">${totalReports}</div><div class="lbl">Raporty</div></div>
-    <div class="stat"><div class="num">${forTransferCount}</div><div class="lbl">Do transferu</div></div>
+    <div class="stat" data-action="goto-clubs" style="cursor:pointer;" title="Wszystkie kluby w systemie (wszystkie ligi) — kliknij, aby przejść"><div class="num">${licznikStartowy(totalClubs)}</div><div class="lbl">Kluby</div></div>
+    <div class="stat"><div class="num">${licznikStartowy(totalPlayers)}</div><div class="lbl">Zawodnicy</div></div>
+    <div class="stat"><div class="num">${licznikStartowy(totalObs)}</div><div class="lbl">Obserwacje</div></div>
+    <div class="stat"><div class="num">${licznikStartowy(totalReports)}</div><div class="lbl">Raporty</div></div>
+    <div class="stat"><div class="num">${licznikStartowy(forTransferCount)}</div><div class="lbl">Do transferu</div></div>
   </div>
   <!-- SZYBKI DOSTĘP WG LIG STOI NA GÓRZE, bo to nim wchodzi się do pracy: liga → klub → zawodnicy.
        Wcześniej leżał pod mapą województw i wykresami, czyli trzeba było przewinąć pół ekranu do
