@@ -30,7 +30,9 @@ const parse = new Function(
     wytnij("WSZYSTKIE_ETYKIETY", /const WSZYSTKIE_ETYKIETY = [\s\S]*?\.sort\([^\n]*\n/),
     wytnij("ucieczka", /const ucieczka = \(s\)=>[^\n]*\n/),
     wytnij("WZORZEC_ETYKIET", /const WZORZEC_ETYKIET = [^\n]*\n/),
-    wytnij("WZORZEC_NAGLOWKOW", /const WZORZEC_NAGLOWKOW = [^\n]*\n/),
+    // Nagłówki stoją w dwóch grupach: zbitki słów kończą wartość z byle białego znaku,
+    // jednowyrazowe tylko na początku linijki (bo siedzą w prawdziwych nazwach agencji).
+    wytnij("grupy nagłówków", /const NAGLOWKI_ZBITKI = [\s\S]*?const WZORZEC_NAGLOWKOW_LINIA = [^\n]*\n/),
     wytnij("wartoscEtykiety", /function wartoscEtykiety\(blok, warianty\)\{[\s\S]*?\n\}/),
     wytnij("parseRamkiTransfermarkt", /function parseRamkiTransfermarkt\(tekst\)\{[\s\S]*?\n\}/),
     wytnij("parseKontaktyAgencji", /function parseKontaktyAgencji\(tekst\)\{[\s\S]*?\n\}/),

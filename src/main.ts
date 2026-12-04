@@ -26084,13 +26084,27 @@ const WZORZEC_ETYKIET = WSZYSTKIE_ETYKIETY.map(ucieczka).join('|');
 // Nagłówki ramki („Address", „Contact") stoją BEZ dwukropka, więc nie zatrzymują wartości
 // poprzedniego pola. Bez nich „Country: Niemcy" przed wierszem „Contact" czytało się jako
 // kraj „Niemcy Contact". Są też granicą, choć same niczego nie niosą.
-const WZORZEC_NAGLOWKOW = ETYKIETY_TM.naglowek.map(ucieczka).join('|');
+// Nagłówki dzielą się na dwie grupy, bo nie wszystkie są jednakowo jednoznaczne.
+//
+// „Key Facts", „Total market value", „Social Media Links" to zbitki słów, które w nazwie agencji
+// nie wystąpią — mogą kończyć wartość z byle białego znaku przed sobą. Ale „Contact", „Players",
+// „Address", „Rumors" to zwykłe angielskie słowa i siedzą w prawdziwych nazwach: „Pro Players
+// Agency", „Sports Contact Group". Takie słowo w środku linijki jest częścią nazwy, nie nagłówkiem
+// — na stronie agencji nagłówek ZAWSZE stoi na początku swojej linijki (sprawdzone na ramce
+// ROGON-a: „…Online: http://www.rogon.tv\nKey Facts\nPlayers: 148"). Dlatego grupa jednowyrazowa
+// wymaga początku linijki. Bez tego „Pro Players Agency" wjeżdżało do systemu jako „Pro".
+const NAGLOWKI_ZBITKI = ETYKIETY_TM.naglowek.filter(x=> /\s/.test(x));
+const NAGLOWKI_SLOWA = ETYKIETY_TM.naglowek.filter(x=> !/\s/.test(x));
+const WZORZEC_NAGLOWKOW = NAGLOWKI_ZBITKI.map(ucieczka).join('|');
+const WZORZEC_NAGLOWKOW_LINIA = NAGLOWKI_SLOWA.map(ucieczka).join('|');
 
 function wartoscEtykiety(blok, warianty){
   for(const et of warianty){
     // Wartość kończy się na następnej znanej etykiecie albo na końcu bloku.
     const re = new RegExp(`(?:^|\\s)${ucieczka(et)}\\s*:\\s*([\\s\\S]*?)`
-      + `(?=(?:^|\\s)(?:${WZORZEC_ETYKIET})\\s*:|(?:^|\\s)(?:${WZORZEC_NAGLOWKOW})(?:\\s|$)|$)`, 'i');
+      + `(?=(?:^|\\s)(?:${WZORZEC_ETYKIET})\\s*:`
+      + `|(?:^|\\s)(?:${WZORZEC_NAGLOWKOW})(?:\\s|$)`
+      + `|(?:^|\\n)(?:${WZORZEC_NAGLOWKOW_LINIA})(?:\\s|$)|$)`, 'i');
     const m = blok.match(re);
     if(!m) continue;
     const v = m[1].replace(/\s+/g, ' ').trim().replace(/[,;]+$/, '').trim();
