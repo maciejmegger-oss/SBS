@@ -129,7 +129,7 @@ TXT = {
  "early_h": ("Earlier experience", "Wcześniejsze doświadczenie"),
  "early": (
   [("KKS Lech Poznań", "U19 coaching staff (CLJ), 2015–2018", "lech"),
-   ("PZPN", "Analyst, Poland U18 national team, 2017–2018", "pzpn"),
+   ("PZPN", "Analyst, Poland U18 National Team, 2017–2018", "pzpn"),
    ("Middlesbrough F.C.", "Regional Scout · IPSO certified", "boro"),
    ("MKS Chojniczanka II", "Head Coach, 2018", "chojnice")],
   [("KKS Lech Poznań", "Sztab U19 (CLJ), 2015–2018", "lech"),
@@ -184,7 +184,7 @@ CAREER = {
         ("2020 – 2022", "Director of Coach and Player Development", "SP Zawisza Bydgoszcz"),
         ("2018 – 2020", "Assistant Coach / Sports School Teacher", "RKS Raków Częstochowa II (IV liga)"),
         ("2018", "Head Coach", "MKS Chojniczanka II"),
-        ("2017 – 2018", "Regional Scout / Analyst Poland U18", "Middlesbrough F.C. / PZPN"),
+        ("2017 – 2018", "Regional Scout / Analyst, Poland U18 National Team", "Middlesbrough F.C. / PZPN"),
         ("2015 – 2018", "Assistant Coach, U19 staff", "KKS Lech Poznań (Central Junior League)"),
         ("2012 – 2015", "Head Coach", "Piotr Reiss Football Academy"),
         ("2010 – 2011", "Head Coach", "Robertsfors IF (Sweden)")],
@@ -195,7 +195,7 @@ CAREER = {
         ("2020 – 2022", "Dyrektor ds. rozwoju trenerów i zawodników", "SP Zawisza Bydgoszcz"),
         ("2018 – 2020", "Asystent trenera / nauczyciel SMS", "RKS Raków Częstochowa II (IV liga)"),
         ("2018", "I trener", "MKS Chojniczanka II"),
-        ("2017 – 2018", "Skaut regionalny / analityk Polska U18", "Middlesbrough F.C. / PZPN"),
+        ("2017 – 2018", "Skaut regionalny / analityk, reprezentacja Polski U18", "Middlesbrough F.C. / PZPN"),
         ("2015 – 2018", "Asystent trenera, sztab U19", "KKS Lech Poznań (Centralna Liga Juniorów)"),
         ("2012 – 2015", "I trener", "Piotr Reiss Football Academy"),
         ("2010 – 2011", "I trener", "Robertsfors IF (Szwecja)")],
@@ -203,7 +203,7 @@ CAREER = {
 # poprawka nazwy klubu szwedzkiego: oryginał w portfolio użytkownika = "Robertörsf OK"
 for k in CAREER:
     CAREER[k][-1] = (CAREER[k][-1][0], CAREER[k][-1][1],
-                     "Robertörsf OK (Sweden)" if k == "en" else "Robertörsf OK (Szwecja)")
+                     "Robertsfors IK (Sweden)" if k == "en" else "Robertsfors IK (Szwecja)")
 
 GRADS = [("Jakub Moder", "Feyenoord Rotterdam", "€10m"), ("Michał Skóraś", "KAA Gent", "€4m"),
          ("Bartosz Mrozek", "Lech Poznań", "€2.8m"), ("Tymoteusz Puchacz", "Sabah FK", "€1.5m"),
@@ -356,7 +356,7 @@ def build(i, lang):
     pages.append(f"""
 <section class="page">
  {head(L("rak_tag"), L("rak_h"))}
- <div class="row"><div class="col" style="flex:1.2">{ul(L("rak_l"))}</div><div style="width:64mm">{ph("rakow.jpg","58mm")}</div></div>
+ <div class="row"><div class="col" style="flex:1.2">{ul(L("rak_l"))}</div><div style="width:64mm"><div class="ph c" style="width:64mm;height:64mm;margin:0 auto"><img src="assets/megger_rakow.png" style="object-fit:cover"></div></div></div>
  <h3>{L("early_h")}</h3>
  <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:3mm" class="mini2">{early}</div>
  <style>div.mini2 .nm{{font-weight:700;color:{NAVY};font-size:10pt;margin-top:2mm}}.mini2 .ds{{font-size:8.8pt;color:#5a6580}}</style>
