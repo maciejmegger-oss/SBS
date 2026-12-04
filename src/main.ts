@@ -24675,9 +24675,6 @@ function parseAgencjeWklejka(text){
       marketValueEur: parsujWartoscRynkowa(czesci[4]),
       licensed: /^tak$/i.test(czesci[5]||''),
       logoUrl: (czesci[6] && /^https?:\/\//i.test(czesci[6])) ? czesci[6] : '',
-      // Kolumny 8 i 9 (opcjonalne): e-mail i strona WWW — dla list zbieranych poza Transfermarktem.
-      email: (czesci[7] && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(czesci[7])) ? czesci[7].toLowerCase() : '',
-      website: (czesci[8] && /^https?:\/\//i.test(czesci[8])) ? czesci[8] : '',
     });
   });
   return wynik;
@@ -26586,7 +26583,7 @@ function openAgenciesImportModal(){
         if(!w) return;
         DB.agencies.push({
           id: uid('AG'), name: w.name, tmLink: w.tmLink||'', country: w.country||'',
-          city:'', email: w.email||'', phone:'', website: w.website||'', notes:'',
+          city:'', email:'', phone:'', website:'', notes:'',
           playersTm: w.playersTm==null?undefined:w.playersTm,
           marketValue: w.marketValue||'',
           marketValueEur: w.marketValueEur==null?undefined:w.marketValueEur,
@@ -26611,8 +26608,6 @@ function openAgenciesImportModal(){
         }
         if(!a.licensed && w.licensed){ a.licensed = true; zmiana = true; }
         if(!a.logoUrl && w.logoUrl){ a.logoUrl = w.logoUrl; zmiana = true; }
-        if(!a.email && w.email){ a.email = w.email; zmiana = true; }
-        if(!a.website && w.website){ a.website = w.website; zmiana = true; }
         if(zmiana) uzupelnione++;
       });
       const ok = await saveAgencies();
