@@ -206,8 +206,8 @@ for k in CAREER:
                      "Robertsfors IK (Sweden)" if k == "en" else "Robertsfors IK (Szwecja)")
 
 GRADS = [("Jakub Moder", "Feyenoord Rotterdam", "€10m"), ("Michał Skóraś", "KAA Gent", "€4m"),
-         ("Bartosz Mrozek", "Lech Poznań", "€2.8m"), ("Tymoteusz Puchacz", "Sabah FK", "€1.5m"),
-         ("Mateusz Skrzypczak", "Lech Poznań", "€1.5m"), ("Kacper Trelowski", "RKS Raków Częstochowa", "€700k"),
+         ("Bartosz Mrozek", "Lech Poznań", "€2.8m"), ("Kacper Trelowski", "RKS Raków Częstochowa", "€2m"), ("Tymoteusz Puchacz", "Sabah FK", "€1.5m"),
+         ("Mateusz Skrzypczak", "Lech Poznań", "€1.5m"),
          ("Kacper Chodyna", "Legia Warsaw", "€400k"),
          ("Kamil Jóźwiak", "Jagiellonia Białystok", "€400k"), ("Jakub Budnicki", "Polonia Warsaw", "€300k"),
          ("Serafin Szota", "Arka Gdynia", "€250k"), ("Patryk Janasik", "Polonia Warsaw", "€250k"),
