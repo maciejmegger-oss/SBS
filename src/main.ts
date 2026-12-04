@@ -20100,6 +20100,14 @@ function attachHandlers(){
   }
   main.querySelectorAll('[data-action="talent-szukaj-wyczysc"]').forEach(b=>b.onclick=()=>{ talentSzukaj = ''; render(); });
   main.querySelectorAll('[data-action="talent-arkusz"]').forEach(b=>b.onclick=()=>pobierzArkuszTalentow());
+  main.querySelectorAll<HTMLElement>('[data-action="agencje-arkusz"]').forEach(b=>b.onclick=()=>{
+    try{ pobierzArkuszAgencji(); }
+    catch(e){ console.error(e); alert('Nie udało się wygenerować pliku Excel: ' + (e.message||e)); }
+  });
+  main.querySelectorAll<HTMLElement>('[data-action="agencje-pdf"]').forEach(b=>b.onclick=()=>{
+    try{ drukujListeAgencji(); }
+    catch(e){ console.error(e); alert('Nie udało się otworzyć listy do druku: ' + (e.message||e)); }
+  });
   {
     const wyborKlubow = main.querySelector('#talent-kluby') as HTMLSelectElement | null;
     if(wyborKlubow) wyborKlubow.onchange = ()=>{ talentKluby = wyborKlubow.value; render(); };
@@ -25057,9 +25065,13 @@ function linkTmDoZawodnika(p){
   return 'https://www.transfermarkt.pl/schnellsuche/ergebnis/schnellsuche?query=' + q;
 }
 
-function viewAgencies(){
-  if(viewingAgencyId) return viewAgencyDetail(viewingAgencyId);
-
+// KTÓRE AGENCJE SĄ TERAZ NA EKRANIE.
+//
+// Jedno miejsce dla widoku i dla pobierania do pliku. Przy arkuszu talentów ta sama rozbieżność
+// kosztowała trzy podejścia („pobiera całość"), bo eksport miał własny warunek i brał z bazy
+// więcej, niż pokazywała lista. Tutaj obie drogi pytają o to samo: kto wpisał szukanie i wybrał
+// kolejność, ten dostaje w pliku dokładnie to, na co patrzy.
+function agencjeWidoczne(){
   const q = agencySearchQuery.toLowerCase();
   let lista = DB.agencies.slice();
   if(q){
@@ -25086,6 +25098,186 @@ function viewAgencies(){
       return wb - wa || (a.name||'').localeCompare(b.name||'','pl');
     });
   }
+  return lista;
+}
+
+// Nagłówek pliku: co dokładnie w nim jest. „Agencje (szukane: wisła)" i „Agencje" to dwie różne
+// listy i nie mogą nazywać się tak samo — przy arkuszu talentów to już raz było źródłem pomyłki.
+function opisListyAgencji(){
+  return 'Agencje' + (agencySearchQuery.trim() ? ' — szukane: ' + agencySearchQuery.trim() : '');
+}
+
+// WSZYSTKO, CO MAMY O AGENCJI — w kolejności, w jakiej czyta to człowiek: kim są, gdzie są,
+// jak się z nimi skontaktować, jak są duzi u nas, jak duzi są naprawdę (wg Transfermarktu).
+const NAGLOWKI_AGENCJI = ['Lp.','Agencja','Licencjonowana','Kraj','Miasto','E-mail','Telefon','Strona WWW',
+  'Menedżerów (u nas)','Zawodników (u nas)','w tym młodzież','Zawodników wg TM','Wartość portfela wg TM',
+  'Link Transfermarkt','Data dodania','Notatki'];
+
+function wierszAgencji(a, i){
+  const menedzerowie = agencyAgents(a.id);
+  const zawodnicy = agencyPlayers(a.id);
+  return [
+    i + 1,
+    a.name || '',
+    a.licensed ? 'tak' : '',
+    a.country || '',
+    a.city || '',
+    a.email || '',
+    a.phone || '',
+    a.website || '',
+    menedzerowie.length,
+    zawodnicy.length,
+    zawodnicy.filter(isYouthPlayer).length,
+    a.playersTm != null ? a.playersTm : '',
+    a.marketValue || '',
+    a.tmLink || '',
+    a.dateAdded || '',
+    a.notes || '',
+  ];
+}
+
+// MENEDŻEROWIE IDĄ OSOBNO, A NIE W KOLUMNIE OBOK AGENCJI.
+//
+// Sklejenie ich w jeden arkusz znaczyłoby albo powtarzanie całego wiersza agencji przy każdej
+// osobie, albo wciśnięcie pięciu nazwisk do jednej komórki. W obu wypadkach arkusz przestaje się
+// filtrować i sortować, czyli traci to, po co się go pobiera. Agencje bez wpisanych osób też by
+// wtedy zniknęły — a to właśnie one są do obdzwonienia.
+const NAGLOWKI_MENEDZEROW = ['Lp.','Agencja','Imię','Nazwisko','Rola','Licencja FIFA','Licencjonowany',
+  'E-mail','Telefon','Link Transfermarkt','Data dodania','Notatki'];
+
+function wierszeMenedzerow(agencje){
+  const wiersze = [];
+  agencje.forEach(a=>{
+    agencyAgents(a.id).forEach(m=>{
+      wiersze.push([
+        wiersze.length + 1,
+        a.name || '',
+        m.firstName || '',
+        m.lastName || '',
+        m.role || '',
+        m.licence || '',
+        m.licensed ? 'tak' : '',
+        m.email || '',
+        m.phone || '',
+        m.tmLink || '',
+        m.dateAdded || '',
+        m.notes || '',
+      ]);
+    });
+  });
+  return wiersze;
+}
+
+function pobierzArkuszAgencji(){
+  if(!XLSX){ alert('Biblioteka do arkuszy nie jest dostępna — odśwież stronę i spróbuj ponownie.'); return; }
+  const agencje = agencjeWidoczne();
+  if(!agencje.length){
+    alert('Nie ma czego zapisać.\n\nWyczyść wyszukiwanie albo dodaj agencje.');
+    return;
+  }
+  const wb = XLSX.utils.book_new();
+
+  const wsA = XLSX.utils.aoa_to_sheet([NAGLOWKI_AGENCJI, ...agencje.map(wierszAgencji)]);
+  wsA['!cols'] = [{wch:5},{wch:34},{wch:14},{wch:16},{wch:18},{wch:30},{wch:18},{wch:30},
+    {wch:17},{wch:18},{wch:14},{wch:16},{wch:22},{wch:40},{wch:13},{wch:40}];
+  wsA['!freeze'] = { xSplit: 0, ySplit: 1 };
+  wsA['!autofilter'] = { ref: XLSX.utils.encode_range({ s:{r:0,c:0}, e:{r:agencje.length, c:NAGLOWKI_AGENCJI.length-1} }) };
+  XLSX.utils.book_append_sheet(wb, wsA, 'Agencje');
+
+  const mWiersze = wierszeMenedzerow(agencje);
+  const wsM = XLSX.utils.aoa_to_sheet([NAGLOWKI_MENEDZEROW, ...mWiersze]);
+  wsM['!cols'] = [{wch:5},{wch:34},{wch:16},{wch:20},{wch:20},{wch:20},{wch:15},{wch:30},{wch:18},{wch:40},{wch:13},{wch:40}];
+  wsM['!freeze'] = { xSplit: 0, ySplit: 1 };
+  if(mWiersze.length){
+    wsM['!autofilter'] = { ref: XLSX.utils.encode_range({ s:{r:0,c:0}, e:{r:mWiersze.length, c:NAGLOWKI_MENEDZEROW.length-1} }) };
+  }
+  XLSX.utils.book_append_sheet(wb, wsM, 'Menedżerowie');
+
+  console.info(`Arkusz agencji: ${agencje.length} z ${DB.agencies.length} agencji, ${mWiersze.length} menedżerów`);
+  const doNazwy = (s)=> String(s).toLowerCase()
+    .replace(/[łøđ]/g, c=>({'ł':'l','ø':'o','đ':'d'}[c]))
+    .normalize('NFD').replace(/\p{M}/gu,'').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+  XLSX.writeFile(wb, `agencje_${doNazwy(opisListyAgencji()) || 'lista'}_${dzisiaj()}.xlsx`);
+}
+
+// PDF POWSTAJE PRZEZ OKNO DRUKU, A NIE PRZEZ BIBLIOTEKĘ.
+//
+// Eksport kontaktów „do PDF-a" zapisuje w rzeczywistości plik .html — otwiera się w przeglądarce
+// i wygląda poprawnie, ale nie da się go wysłać jako PDF ani wydrukować bez dodatkowych kroków.
+// Tutaj otwieramy gotową do druku stronę i wołamy drukowanie: w oknie, które się pojawi,
+// „Zapisz jako PDF" daje prawdziwy plik PDF, a „Drukuj" — kartkę. Jedno i drugie bez bibliotek.
+function drukujListeAgencji(){
+  const agencje = agencjeWidoczne();
+  if(!agencje.length){
+    alert('Nie ma czego wydrukować.\n\nWyczyść wyszukiwanie albo dodaj agencje.');
+    return;
+  }
+  const kom = (v)=> esc(v === 0 ? '0' : String(v || '—'));
+  const wiersze = agencje.map((a,i)=>{
+    const w = wierszAgencji(a, i);
+    const osoby = agencyAgents(a.id)
+      .map(m=> esc(agentFullName(m)) + (m.role ? ` <span class="rola">${esc(m.role)}</span>` : '')
+        + (m.phone || m.email ? `<br><span class="kontakt">${esc([m.phone, m.email].filter(Boolean).join(' · '))}</span>` : ''))
+      .join('<br>');
+    return `<tr>
+      <td class="lp">${w[0]}</td>
+      <td><strong>${esc(w[1])}</strong>${a.licensed ? ' <span class="lic">LIC</span>' : ''}
+        <span class="pod">${kom([a.city, a.country].filter(Boolean).join(', '))}</span></td>
+      <td>${kom(a.email)}<span class="pod">${kom(a.phone)}</span></td>
+      <td class="osoby">${osoby || '<span class="pod">brak wpisanych osób</span>'}</td>
+      <td class="lb">${w[9]}</td>
+      <td class="lb">${w[11] === '' ? '—' : w[11]}</td>
+      <td class="lb">${kom(a.marketValue)}</td>
+    </tr>`;
+  }).join('');
+
+  const html = `<!DOCTYPE html><html lang="pl"><head><meta charset="utf-8">
+  <title>Agencje — Scout Base System</title>
+  <style>
+    @page{size:A4 landscape;margin:12mm;}
+    body{font-family:Arial,Helvetica,sans-serif;color:#16302A;margin:0;}
+    h1{font-size:19px;margin:0 0 2px;}
+    .meta{font-size:11px;color:#5B6560;margin:0 0 12px;}
+    table{width:100%;border-collapse:collapse;font-size:10.5px;}
+    th,td{border:1px solid #E3DECE;padding:5px 7px;text-align:left;vertical-align:top;}
+    th{background:#16302A;color:#F6F3EA;font-weight:600;}
+    tr:nth-child(even) td{background:#F8F6F0;}
+    .lp{width:26px;text-align:right;color:#5B6560;}
+    .lb{text-align:right;white-space:nowrap;}
+    .pod{display:block;color:#5B6560;font-size:9.5px;}
+    .rola{color:#5B6560;}
+    .kontakt{color:#5B6560;font-size:9.5px;}
+    .lic{font-size:8.5px;border:1px solid #C69B3C;color:#8A6A1E;padding:0 3px;border-radius:3px;}
+    .osoby{min-width:170px;}
+    /* Wiersz nie może się łamać w pół agencji — przy kilku menedżerach to częsty przypadek. */
+    tr{page-break-inside:avoid;}
+    thead{display:table-header-group;}
+  </style></head><body>
+  <h1>Scout Base System — ${esc(opisListyAgencji())}</h1>
+  <p class="meta">Agencji: <strong>${agencje.length}</strong> &middot; menedżerów: <strong>${wierszeMenedzerow(agencje).length}</strong>
+    &middot; wygenerowano ${esc(dzisiaj())}</p>
+  <table>
+    <thead><tr><th class="lp">#</th><th>Agencja</th><th>Kontakt</th><th>Menedżerowie</th>
+      <th class="lb">Zawodników u nas</th><th class="lb">Wg TM</th><th class="lb">Wartość wg TM</th></tr></thead>
+    <tbody>${wiersze}</tbody>
+  </table>
+  </body></html>`;
+
+  const okno = window.open('', '_blank');
+  if(!okno){
+    alert('Przeglądarka zablokowała nowe okno.\n\nZezwól na wyskakujące okna dla tej strony i spróbuj ponownie.');
+    return;
+  }
+  okno.document.write(html);
+  okno.document.close();
+  // Druk wołamy dopiero, gdy okno skończy składać stronę — inaczej podgląd bywa pusty.
+  okno.onload = ()=>{ try{ okno.focus(); okno.print(); }catch(e){ /* użytkownik może wydrukować ręcznie */ } };
+}
+
+function viewAgencies(){
+  if(viewingAgencyId) return viewAgencyDetail(viewingAgencyId);
+
+  const lista = agencjeWidoczne();
 
   // Zawodnicy oznaczeni jako „ma menedżera", ale bez wskazanej agencji — luka, którą warto widzieć.
   const bezAgencji = DB.players.filter(p=> p.hasAgent && !p.agencyId).length;
@@ -25135,6 +25327,8 @@ function viewAgencies(){
       <button class="secondary" data-action="agent-import" title="Zbierz agencje z profili zawodników na Transfermarkcie">🕵 Pobierz z profili zawodników</button>
       <button class="secondary" data-action="agency-migrate" title="Przenieś agencje wpisane wcześniej jako zwykły tekst przy zawodniku">🔗 Uporządkuj stare wpisy</button>
       <button class="gold" data-action="add-agency">+ Nowa agencja</button>
+      <button class="secondary" data-action="agencje-arkusz" title="Zapisz widoczną listę agencji i ich menedżerów jako plik Excela — dwa arkusze, z filtrami">⤓ Excel</button>
+      <button class="secondary" data-action="agencje-pdf" title="Otwórz listę gotową do druku — w oknie druku wybierz „Zapisz jako PDF”">⤓ PDF</button>
     </div>
   </div>
 
@@ -30690,6 +30884,10 @@ const AKCJE_BEZ_KLIENTA = new Set([
   // wyniesienia jednym kliknięciem — bo wtedy kwartalny abonament wystarczy, żeby zabrać
   // ze sobą to, co najcenniejsze, i nie wrócić.
   'contacts-export-excel','contacts-export-pdf',
+  // EKSPORT AGENCJI — z tego samego powodu co kontakty. Spis agencji z nazwiskami menedżerów,
+  // telefonami i wielkością portfela to dorobek lat pracy. Klient ma go do PRACY, nie do
+  // wyniesienia jednym kliknięciem.
+  'agencje-arkusz','agencje-pdf',
   'talent-rocznik-zbiorczo','contacts-fill-clubs','contacts-fill-addresses','contacts-merge-duplicates','contacts-download-template','download-match-template',
   'manage-tabs','wagi-poziomu-zapisz','wagi-poziomu-domyslne','radar-punkt-odniesienia',
 ]);
