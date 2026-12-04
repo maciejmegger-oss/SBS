@@ -2076,7 +2076,21 @@ async function loadAllInner(){
   const czytaj = async (klucz)=>{
     const start = performance.now();
     try{
-      const wiersz = await storage.get(klucz, true);
+      let wiersz;
+      try{
+        wiersz = await storage.get(klucz, true);
+      }catch(pierwszy){
+        // JEDNO PONOWIENIE — BO PIERWSZE ŻĄDANIE DO UŚPIONEJ BAZY ZWYKLE PADA.
+        //
+        // Zgłoszenie (04.12.2026): „nie chce się uruchomić strona… bardzo długo to trwało, trzeba
+        // było parę razy odświeżyć". Projekt Supabase w darmowym planie usypia po kilku dniach
+        // bez ruchu i budzi się dopiero na pierwsze żądanie — które samo zdąży paść na limicie
+        // czasu. Dotąd każda taka kolekcja lądowała w „nieudanych odczytach" i trzeba było
+        // odświeżać ręcznie, aż baza się rozkręci. Jedno ponowienie po sekundzie załatwia to,
+        // co użytkownik robił dotąd sam, naciskając F5.
+        await new Promise(r=>setTimeout(r, 1200));
+        wiersz = await storage.get(klucz, true);
+      }
       pomiar.push({ kolekcja: klucz.replace('scouting:',''), ms: Math.round(performance.now()-start),
                     kB: Math.round(((wiersz && wiersz.value ? wiersz.value.length : 0)/1024)) });
       return wiersz;
@@ -2585,6 +2599,7 @@ async function loadAllInner(){
 // kończy pracę w tle i wyrenderuje ponownie, gdy skończy (bez ryzyka, że użytkownik zobaczy pustą stronę).
 async function loadAll(){
   let settled = false;
+  wczytywanieTrwa = true;
   // USTAWIENIA MUSZĄ ISTNIEĆ, ZANIM COKOLWIEK SIĘ WYRYSUJE.
   //
   // DB.settings startuje jako null i dostawał wartość dopiero na końcu loadAllInner(). Gdy ładowanie
@@ -2613,6 +2628,10 @@ async function loadAll(){
       try{ render(); }catch(e2){ console.error('render() też się nie powiodło:', e2); }
     }
     settled = true;
+    wczytywanieTrwa = false;
+    // Liczniki pokazywały do tej pory wielokropek, a teraz znają prawdę — także wtedy, gdy
+    // prawdą jest zero. Bez tego przerysowania kafelki stałyby na wielokropku do pierwszego kliknięcia.
+    try{ render(); }catch(e){ /* widok może być w trakcie przebudowy — to nie powod do przerywania startu */ }
   })();
   await Promise.race([loadPromise, timeoutGuard]);
   // Kartoteka jest już w pamięci — jeśli zakładka z ŁNP zdążyła przysłać protokoły, teraz je otwieramy.
@@ -5657,6 +5676,19 @@ async function pobierzTabeleLigowe(liga){
   render();
 }
 
+// ZERO NA LICZNIKU WYGLĄDA JAK UTRATA DANYCH — I DLATEGO GO NIE POKAZUJEMY, DOPÓKI NIE WIEMY.
+//
+// Zgłoszenie (04.12.2026): „sprawdź, dlaczego się nie załadują dane". Dane były na miejscu; baza
+// budziła się po kilku dniach bezczynności, a Dashboard po ośmiu sekundach rysował się z tym, co
+// zdążyło dojść — czyli z pustą kartoteką. Pięć kafelków z zerem to najgorszy możliwy komunikat:
+// wygląda jak skasowana baza, więc człowiek odruchowo odświeża stronę. A odświeżenie PRZERYWA
+// pobieranie w locie i zaczyna wszystko od nowa — im bardziej się ratuje, tym dłużej to trwa.
+//
+// Dopóki wczytywanie trwa, pusty licznik pokazuje wielokropek. Licznik, który zdążył się policzyć,
+// pokazuje swoją liczbę normalnie — czekanie dotyczy tylko tego, czego naprawdę jeszcze nie ma.
+let wczytywanieTrwa = false;
+const licznikStartowy = (n)=> (wczytywanieTrwa && !n) ? '…' : n;
+
 function viewDashboard(){
   const totalClubs = DB.clubs.length;
   const totalPlayers = DB.players.length;
@@ -5688,11 +5720,11 @@ function viewDashboard(){
     </select>
     <span class="note" style="margin-left:6px;">tym nazwiskiem podpisują się Twoje nowe obserwacje i raporty</span></p>
   <div class="grid grid-5" style="margin-bottom:18px;">
-    <div class="stat" data-action="goto-clubs" style="cursor:pointer;" title="Wszystkie kluby w systemie (wszystkie ligi) — kliknij, aby przejść"><div class="num">${totalClubs}</div><div class="lbl">Kluby</div></div>
-    <div class="stat"><div class="num">${totalPlayers}</div><div class="lbl">Zawodnicy</div></div>
-    <div class="stat"><div class="num">${totalObs}</div><div class="lbl">Obserwacje</div></div>
-    <div class="stat"><div class="num">${totalReports}</div><div class="lbl">Raporty</div></div>
-    <div class="stat"><div class="num">${forTransferCount}</div><div class="lbl">Do transferu</div></div>
+    <div class="stat" data-action="goto-clubs" style="cursor:pointer;" title="Wszystkie kluby w systemie (wszystkie ligi) — kliknij, aby przejść"><div class="num">${licznikStartowy(totalClubs)}</div><div class="lbl">Kluby</div></div>
+    <div class="stat"><div class="num">${licznikStartowy(totalPlayers)}</div><div class="lbl">Zawodnicy</div></div>
+    <div class="stat"><div class="num">${licznikStartowy(totalObs)}</div><div class="lbl">Obserwacje</div></div>
+    <div class="stat"><div class="num">${licznikStartowy(totalReports)}</div><div class="lbl">Raporty</div></div>
+    <div class="stat"><div class="num">${licznikStartowy(forTransferCount)}</div><div class="lbl">Do transferu</div></div>
   </div>
   <!-- SZYBKI DOSTĘP WG LIG STOI NA GÓRZE, bo to nim wchodzi się do pracy: liga → klub → zawodnicy.
        Wcześniej leżał pod mapą województw i wykresami, czyli trzeba było przewinąć pół ekranu do
@@ -19359,6 +19391,7 @@ function attachHandlers(){
   });
   main.querySelectorAll('[data-action="agent-import"]').forEach(b=>b.onclick=()=>openAgentImportModal());
   main.querySelectorAll('[data-action="agencies-import"]').forEach(b=>b.onclick=()=>openAgenciesImportModal());
+  main.querySelectorAll<HTMLElement>('[data-action="kontakty-agencji"]').forEach(b=>b.onclick=()=>openKontaktyAgencjiModal());
   const agencySearchInput = main.querySelector('#agency-search');
   pisanieZOdroczeniem(agencySearchInput, (v)=>{ agencySearchQuery = v; });
   const agencySortSelect = main.querySelector('#agency-sort');
@@ -20068,6 +20101,14 @@ function attachHandlers(){
   }
   main.querySelectorAll('[data-action="talent-szukaj-wyczysc"]').forEach(b=>b.onclick=()=>{ talentSzukaj = ''; render(); });
   main.querySelectorAll('[data-action="talent-arkusz"]').forEach(b=>b.onclick=()=>pobierzArkuszTalentow());
+  main.querySelectorAll<HTMLElement>('[data-action="agencje-arkusz"]').forEach(b=>b.onclick=()=>{
+    try{ pobierzArkuszAgencji(); }
+    catch(e){ console.error(e); alert('Nie udało się wygenerować pliku Excel: ' + (e.message||e)); }
+  });
+  main.querySelectorAll<HTMLElement>('[data-action="agencje-pdf"]').forEach(b=>b.onclick=()=>{
+    try{ drukujListeAgencji(); }
+    catch(e){ console.error(e); alert('Nie udało się otworzyć listy do druku: ' + (e.message||e)); }
+  });
   {
     const wyborKlubow = main.querySelector('#talent-kluby') as HTMLSelectElement | null;
     if(wyborKlubow) wyborKlubow.onchange = ()=>{ talentKluby = wyborKlubow.value; render(); };
@@ -24504,6 +24545,45 @@ function znajdzKlubPoNazwieTM(nazwaTM){
 
 // Rozbiór wklejki z profilu agencji: nagłówek „### AGENCJA: nazwa | adres ###" i po jednym
 // zawodniku w linijce.
+// SUROWA WKLEJKA TABELI ZE STRONY AGENCJI — bez zakładki, samym zaznaczeniem myszą.
+//
+// Zgłoszenie (04.12.2026): „nie rozpoznaje zawodników skopiowanych z transfermarkt". Okno czytało
+// wyłącznie format zakładki (pola rozdzielone „|"), a przy zaznaczeniu myszą dostawało układ
+// tabeli — i kolumna z klubem trafiała w puste miejsce. Osiemdziesięciu zawodników lądowało wtedy
+// w kubełku „bez odczytanego klubu", a komunikat radził przełączyć widok na „Szczegółowo", co
+// niczego nie zmieniało. Zła rada jest gorsza niż brak rady.
+//
+// Jeden zawodnik zajmuje w tej tabeli TRZY linijki:
+//   Adam Hlozek<TAB>Adam Hlozek        ← nazwisko, dwa razy (zdjęcie i tekst)
+//   Środkowy napastnik                  ← pozycja
+//   <TAB>Czechy<TAB>24<TAB>TSG 1899 Hoffenheim<TAB>2029<TAB>10,0 mln.€
+//
+// Klub poznajemy po tym, że stoi TUŻ PRZED rokiem kontraktu. To jedyny pewny punkt zaczepienia:
+// nazwa klubu sama bywa liczbą („TSG 1899 Hoffenheim"), więc szukanie „pierwszej czwórki cyfr"
+// wycięłoby pół nazwy. Tabulatory trzymają komórki osobno i to one ratują sprawę.
+function parseAgencySquadRaw(text){
+  // Wklejka z czatu albo z edytora niesie odnośniki w nawiasach — zostawiamy sam tekst.
+  const czysc = (s)=> String(s||'').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\u00a0/g, ' ').trim();
+  const linie = String(text||'').split(/\r?\n/).map(czysc);
+  const ROK = /^(19|20)\d{2}$/;
+  const zawodnicy = [];
+  for(let i = 2; i < linie.length; i++){
+    const kom = linie[i].split('\t').map(x=>x.trim());
+    const iRok = kom.findIndex((x,j)=> j > 0 && ROK.test(x));
+    if(iRok < 2) continue;
+    const klub = kom[iRok-1];
+    const wiek = /^\d{1,2}$/.test(kom[iRok-2]) ? parseInt(kom[iRok-2],10) : null;
+    if(!klub || wiek == null) continue;
+    const ostatnia = kom[kom.length-1] || '';
+    const pozycja = linie[i-1] || '';
+    // Nazwisko stoi dwie linijki wyżej i jest powtórzone — bierzemy pierwsze wystąpienie.
+    const nazwa = (linie[i-2] || '').split('\t').map(x=>x.trim()).filter(Boolean)[0] || '';
+    if(!nazwa || nazwa.length < 3 || nazwa.length > 60) continue;
+    zawodnicy.push({ nazwa, wiek, klub, pozycja, wartosc: ostatnia.includes('€') ? ostatnia : '' });
+  }
+  return zawodnicy;
+}
+
 function parseAgencySquadPaste(text){
   const linie = String(text||'').split(/\r?\n/);
   let agencja = '', link = '';
@@ -24519,6 +24599,10 @@ function parseAgencySquadPaste(text){
       return;
     }
     if(/^###/.test(s)) return;
+    // Format zakładki ma pola rozdzielone „|". Bez tego warunku każda linijka surowej tabeli
+    // uchodziła za zawodnika o nazwisku „Środkowy napastnik" i bez klubu — a wtedy odczyt
+    // tabeli nigdy nie dostawał swojej kolei.
+    if(!s.includes('|')) return;
     const cz = s.split('|').map(x=>x.trim());
     const nazwa = cz[0];
     if(!nazwa || nazwa.length < 3 || nazwa.length > 60) return;
@@ -24536,6 +24620,8 @@ function parseAgencySquadPaste(text){
         : ((cz[3] && cz[3].includes('€')) ? cz[3] : '')
     });
   });
+  // Zakładka nic nie dała — spróbujmy odczytać surową tabelę zaznaczoną myszą.
+  if(!zawodnicy.length) return { agencja, link, zawodnicy: parseAgencySquadRaw(text) };
   return {agencja, link, zawodnicy};
 }
 
@@ -25028,9 +25114,13 @@ function linkTmDoZawodnika(p){
   return 'https://www.transfermarkt.pl/schnellsuche/ergebnis/schnellsuche?query=' + q;
 }
 
-function viewAgencies(){
-  if(viewingAgencyId) return viewAgencyDetail(viewingAgencyId);
-
+// KTÓRE AGENCJE SĄ TERAZ NA EKRANIE.
+//
+// Jedno miejsce dla widoku i dla pobierania do pliku. Przy arkuszu talentów ta sama rozbieżność
+// kosztowała trzy podejścia („pobiera całość"), bo eksport miał własny warunek i brał z bazy
+// więcej, niż pokazywała lista. Tutaj obie drogi pytają o to samo: kto wpisał szukanie i wybrał
+// kolejność, ten dostaje w pliku dokładnie to, na co patrzy.
+function agencjeWidoczne(){
   const q = agencySearchQuery.toLowerCase();
   let lista = DB.agencies.slice();
   if(q){
@@ -25057,6 +25147,186 @@ function viewAgencies(){
       return wb - wa || (a.name||'').localeCompare(b.name||'','pl');
     });
   }
+  return lista;
+}
+
+// Nagłówek pliku: co dokładnie w nim jest. „Agencje (szukane: wisła)" i „Agencje" to dwie różne
+// listy i nie mogą nazywać się tak samo — przy arkuszu talentów to już raz było źródłem pomyłki.
+function opisListyAgencji(){
+  return 'Agencje' + (agencySearchQuery.trim() ? ' — szukane: ' + agencySearchQuery.trim() : '');
+}
+
+// WSZYSTKO, CO MAMY O AGENCJI — w kolejności, w jakiej czyta to człowiek: kim są, gdzie są,
+// jak się z nimi skontaktować, jak są duzi u nas, jak duzi są naprawdę (wg Transfermarktu).
+const NAGLOWKI_AGENCJI = ['Lp.','Agencja','Licencjonowana','Kraj','Miasto','E-mail','Telefon','Strona WWW',
+  'Menedżerów (u nas)','Zawodników (u nas)','w tym młodzież','Zawodników wg TM','Wartość portfela wg TM',
+  'Link Transfermarkt','Data dodania','Notatki'];
+
+function wierszAgencji(a, i){
+  const menedzerowie = agencyAgents(a.id);
+  const zawodnicy = agencyPlayers(a.id);
+  return [
+    i + 1,
+    a.name || '',
+    a.licensed ? 'tak' : '',
+    a.country || '',
+    a.city || '',
+    a.email || '',
+    a.phone || '',
+    a.website || '',
+    menedzerowie.length,
+    zawodnicy.length,
+    zawodnicy.filter(isYouthPlayer).length,
+    a.playersTm != null ? a.playersTm : '',
+    a.marketValue || '',
+    a.tmLink || '',
+    a.dateAdded || '',
+    a.notes || '',
+  ];
+}
+
+// MENEDŻEROWIE IDĄ OSOBNO, A NIE W KOLUMNIE OBOK AGENCJI.
+//
+// Sklejenie ich w jeden arkusz znaczyłoby albo powtarzanie całego wiersza agencji przy każdej
+// osobie, albo wciśnięcie pięciu nazwisk do jednej komórki. W obu wypadkach arkusz przestaje się
+// filtrować i sortować, czyli traci to, po co się go pobiera. Agencje bez wpisanych osób też by
+// wtedy zniknęły — a to właśnie one są do obdzwonienia.
+const NAGLOWKI_MENEDZEROW = ['Lp.','Agencja','Imię','Nazwisko','Rola','Licencja FIFA','Licencjonowany',
+  'E-mail','Telefon','Link Transfermarkt','Data dodania','Notatki'];
+
+function wierszeMenedzerow(agencje){
+  const wiersze = [];
+  agencje.forEach(a=>{
+    agencyAgents(a.id).forEach(m=>{
+      wiersze.push([
+        wiersze.length + 1,
+        a.name || '',
+        m.firstName || '',
+        m.lastName || '',
+        m.role || '',
+        m.licence || '',
+        m.licensed ? 'tak' : '',
+        m.email || '',
+        m.phone || '',
+        m.tmLink || '',
+        m.dateAdded || '',
+        m.notes || '',
+      ]);
+    });
+  });
+  return wiersze;
+}
+
+function pobierzArkuszAgencji(){
+  if(!XLSX){ alert('Biblioteka do arkuszy nie jest dostępna — odśwież stronę i spróbuj ponownie.'); return; }
+  const agencje = agencjeWidoczne();
+  if(!agencje.length){
+    alert('Nie ma czego zapisać.\n\nWyczyść wyszukiwanie albo dodaj agencje.');
+    return;
+  }
+  const wb = XLSX.utils.book_new();
+
+  const wsA = XLSX.utils.aoa_to_sheet([NAGLOWKI_AGENCJI, ...agencje.map(wierszAgencji)]);
+  wsA['!cols'] = [{wch:5},{wch:34},{wch:14},{wch:16},{wch:18},{wch:30},{wch:18},{wch:30},
+    {wch:17},{wch:18},{wch:14},{wch:16},{wch:22},{wch:40},{wch:13},{wch:40}];
+  wsA['!freeze'] = { xSplit: 0, ySplit: 1 };
+  wsA['!autofilter'] = { ref: XLSX.utils.encode_range({ s:{r:0,c:0}, e:{r:agencje.length, c:NAGLOWKI_AGENCJI.length-1} }) };
+  XLSX.utils.book_append_sheet(wb, wsA, 'Agencje');
+
+  const mWiersze = wierszeMenedzerow(agencje);
+  const wsM = XLSX.utils.aoa_to_sheet([NAGLOWKI_MENEDZEROW, ...mWiersze]);
+  wsM['!cols'] = [{wch:5},{wch:34},{wch:16},{wch:20},{wch:20},{wch:20},{wch:15},{wch:30},{wch:18},{wch:40},{wch:13},{wch:40}];
+  wsM['!freeze'] = { xSplit: 0, ySplit: 1 };
+  if(mWiersze.length){
+    wsM['!autofilter'] = { ref: XLSX.utils.encode_range({ s:{r:0,c:0}, e:{r:mWiersze.length, c:NAGLOWKI_MENEDZEROW.length-1} }) };
+  }
+  XLSX.utils.book_append_sheet(wb, wsM, 'Menedżerowie');
+
+  console.info(`Arkusz agencji: ${agencje.length} z ${DB.agencies.length} agencji, ${mWiersze.length} menedżerów`);
+  const doNazwy = (s)=> String(s).toLowerCase()
+    .replace(/[łøđ]/g, c=>({'ł':'l','ø':'o','đ':'d'}[c]))
+    .normalize('NFD').replace(/\p{M}/gu,'').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+  XLSX.writeFile(wb, `agencje_${doNazwy(opisListyAgencji()) || 'lista'}_${dzisiaj()}.xlsx`);
+}
+
+// PDF POWSTAJE PRZEZ OKNO DRUKU, A NIE PRZEZ BIBLIOTEKĘ.
+//
+// Eksport kontaktów „do PDF-a" zapisuje w rzeczywistości plik .html — otwiera się w przeglądarce
+// i wygląda poprawnie, ale nie da się go wysłać jako PDF ani wydrukować bez dodatkowych kroków.
+// Tutaj otwieramy gotową do druku stronę i wołamy drukowanie: w oknie, które się pojawi,
+// „Zapisz jako PDF" daje prawdziwy plik PDF, a „Drukuj" — kartkę. Jedno i drugie bez bibliotek.
+function drukujListeAgencji(){
+  const agencje = agencjeWidoczne();
+  if(!agencje.length){
+    alert('Nie ma czego wydrukować.\n\nWyczyść wyszukiwanie albo dodaj agencje.');
+    return;
+  }
+  const kom = (v)=> esc(v === 0 ? '0' : String(v || '—'));
+  const wiersze = agencje.map((a,i)=>{
+    const w = wierszAgencji(a, i);
+    const osoby = agencyAgents(a.id)
+      .map(m=> esc(agentFullName(m)) + (m.role ? ` <span class="rola">${esc(m.role)}</span>` : '')
+        + (m.phone || m.email ? `<br><span class="kontakt">${esc([m.phone, m.email].filter(Boolean).join(' · '))}</span>` : ''))
+      .join('<br>');
+    return `<tr>
+      <td class="lp">${w[0]}</td>
+      <td><strong>${esc(w[1])}</strong>${a.licensed ? ' <span class="lic">LIC</span>' : ''}
+        <span class="pod">${kom([a.city, a.country].filter(Boolean).join(', '))}</span></td>
+      <td>${kom(a.email)}<span class="pod">${kom(a.phone)}</span></td>
+      <td class="osoby">${osoby || '<span class="pod">brak wpisanych osób</span>'}</td>
+      <td class="lb">${w[9]}</td>
+      <td class="lb">${w[11] === '' ? '—' : w[11]}</td>
+      <td class="lb">${kom(a.marketValue)}</td>
+    </tr>`;
+  }).join('');
+
+  const html = `<!DOCTYPE html><html lang="pl"><head><meta charset="utf-8">
+  <title>Agencje — Scout Base System</title>
+  <style>
+    @page{size:A4 landscape;margin:12mm;}
+    body{font-family:Arial,Helvetica,sans-serif;color:#16302A;margin:0;}
+    h1{font-size:19px;margin:0 0 2px;}
+    .meta{font-size:11px;color:#5B6560;margin:0 0 12px;}
+    table{width:100%;border-collapse:collapse;font-size:10.5px;}
+    th,td{border:1px solid #E3DECE;padding:5px 7px;text-align:left;vertical-align:top;}
+    th{background:#16302A;color:#F6F3EA;font-weight:600;}
+    tr:nth-child(even) td{background:#F8F6F0;}
+    .lp{width:26px;text-align:right;color:#5B6560;}
+    .lb{text-align:right;white-space:nowrap;}
+    .pod{display:block;color:#5B6560;font-size:9.5px;}
+    .rola{color:#5B6560;}
+    .kontakt{color:#5B6560;font-size:9.5px;}
+    .lic{font-size:8.5px;border:1px solid #C69B3C;color:#8A6A1E;padding:0 3px;border-radius:3px;}
+    .osoby{min-width:170px;}
+    /* Wiersz nie może się łamać w pół agencji — przy kilku menedżerach to częsty przypadek. */
+    tr{page-break-inside:avoid;}
+    thead{display:table-header-group;}
+  </style></head><body>
+  <h1>Scout Base System — ${esc(opisListyAgencji())}</h1>
+  <p class="meta">Agencji: <strong>${agencje.length}</strong> &middot; menedżerów: <strong>${wierszeMenedzerow(agencje).length}</strong>
+    &middot; wygenerowano ${esc(dzisiaj())}</p>
+  <table>
+    <thead><tr><th class="lp">#</th><th>Agencja</th><th>Kontakt</th><th>Menedżerowie</th>
+      <th class="lb">Zawodników u nas</th><th class="lb">Wg TM</th><th class="lb">Wartość wg TM</th></tr></thead>
+    <tbody>${wiersze}</tbody>
+  </table>
+  </body></html>`;
+
+  const okno = window.open('', '_blank');
+  if(!okno){
+    alert('Przeglądarka zablokowała nowe okno.\n\nZezwól na wyskakujące okna dla tej strony i spróbuj ponownie.');
+    return;
+  }
+  okno.document.write(html);
+  okno.document.close();
+  // Druk wołamy dopiero, gdy okno skończy składać stronę — inaczej podgląd bywa pusty.
+  okno.onload = ()=>{ try{ okno.focus(); okno.print(); }catch(e){ /* użytkownik może wydrukować ręcznie */ } };
+}
+
+function viewAgencies(){
+  if(viewingAgencyId) return viewAgencyDetail(viewingAgencyId);
+
+  const lista = agencjeWidoczne();
 
   // Zawodnicy oznaczeni jako „ma menedżera", ale bez wskazanej agencji — luka, którą warto widzieć.
   const bezAgencji = DB.players.filter(p=> p.hasAgent && !p.agencyId).length;
@@ -25105,7 +25375,10 @@ function viewAgencies(){
       <button class="gold" data-action="agenci-hurt" title="Przejdź po zawodnikach z Ekstraklasy, I, II i III ligi, którzy nie mają wpisanego menedżera, i odczytaj go z ich profili na Transfermarkcie">⟳ Uzupełnij menedżerów (Ekstraklasa–III liga)</button>
       <button class="secondary" data-action="agent-import" title="Zbierz agencje z profili zawodników na Transfermarkcie">🕵 Pobierz z profili zawodników</button>
       <button class="secondary" data-action="agency-migrate" title="Przenieś agencje wpisane wcześniej jako zwykły tekst przy zawodniku">🔗 Uporządkuj stare wpisy</button>
+      <button class="gold" data-action="kontakty-agencji" title="Wklej listę „agencja → e-mail, telefon, strona” — uzupełni kontakt agencjom, które już są w bazie">📧 Wklej kontakty agencji</button>
       <button class="gold" data-action="add-agency">+ Nowa agencja</button>
+      <button class="secondary" data-action="agencje-arkusz" title="Zapisz widoczną listę agencji i ich menedżerów jako plik Excela — dwa arkusze, z filtrami">⤓ Excel</button>
+      <button class="secondary" data-action="agencje-pdf" title="Otwórz listę gotową do druku — w oknie druku wybierz „Zapisz jako PDF”">⤓ PDF</button>
     </div>
   </div>
 
@@ -25757,6 +26030,440 @@ function openAgencySquadModal(agencyId){
      && !(((obs.skladMeczu||{}).goscie||{}).zawodnicy||[]).length){
     void wczytajOdDostawcy(true);
   }
+}
+
+// WKLEJENIE KONTAKTÓW DO AGENCJI, KTÓRE JUŻ SĄ W BAZIE.
+//
+// ZGŁOSZENIE (04.12.2026): „zweryfikuj i uzupełnij wszystkie adresy e-mail i wprowadź do systemu".
+// W bazie jest 444 agencje, a adres e-mail ma dziewięć. Pozostałych 435 nie da się wpisać ręcznie
+// jedna po drugiej — i nie o to chodzi: adresy przyjdą z zewnątrz (ze stron agencji, z arkusza,
+// z korespondencji), a tutaj mają tylko wejść do systemu jednym wklejeniem.
+//
+// Dlatego ten import NIE zakłada agencji. Dopasowuje po nazwie do tych, które są, i wypełnia
+// kontakt. Nazwa, której nie zna, trafia na listę nierozpoznanych, zamiast po cichu zakładać
+// dubla obok istniejącej agencji o nieco innej pisowni.
+//
+// KOLEJNOŚĆ KOLUMN JEST DOWOLNA, bo źródła są różne: raz arkusz, raz wklejka ze strony, raz
+// e-mail od kogoś. Rozpoznajemy po zawartości, nie po pozycji: komórka z „@" to adres, komórka
+// z „www" albo kropką w domenie to strona, komórka z cyframi i plusem to telefon, najdłuższy
+// pozostały tekst to nazwa agencji.
+// RAMKA KONTAKTOWA Z TRANSFERMARKTU — drugi, zupełnie inny kształt tej samej informacji.
+//
+// Zgłoszenie (04.12.2026): „nie zczytuje danych". I słusznie nie zczytywało: czytnik zakładał
+// jeden wiersz na agencję, a strona agencji na Transfermarkcie daje blok z etykietami, rozbity
+// na kilka linijek, w którym wartości same zawierają spacje:
+//
+//   Address
+//   Name: Sports360 GmbH Street: Schanzenstr. 25 ZIP, location: 51063 , Köln Country: Niemcy
+//   Contact
+//   Telefon: +49 1737686000 Faks: - E-mail: info@sports-360.de Online: www.sports-360.de
+//
+// Rozdzielnikiem nie jest tu żaden znak, tylko NAZWA NASTĘPNEJ ETYKIETY. Wartość „Name" kończy
+// się tam, gdzie zaczyna się „Street", i nie da się tego rozciąć po spacjach ani średnikach.
+//
+// Etykiety bywają w trzech językach naraz (angielskie „Name", niemieckie „Faks", polskie
+// „Kraj"), bo serwis tłumaczy stronę tylko częściowo — więc przyjmujemy wszystkie warianty.
+// Myślnik w wartości („Faks: -") znaczy „brak" i nie jest danymi.
+const ETYKIETY_TM = {
+  nazwa:   ['Name', 'Nazwa'],
+  ulica:   ['Street', 'Straße', 'Strasse', 'Ulica'],
+  miasto:  ['ZIP, location', 'ZIP', 'location', 'Lokalizacja', 'Miasto', 'PLZ, Ort', 'Ort'],
+  kraj:    ['Country', 'Land', 'Kraj'],
+  telefon: ['Telefon', 'Phone', 'Tel'],
+  faks:    ['Faks', 'Fax', 'Telefaks'],
+  email:   ['E-mail', 'Email', 'E-Mail', 'Mail', 'Adres e-mail'],
+  www:     ['Online', 'Website', 'Web', 'Strona', 'Homepage', 'Internet'],
+  // Nagłówki i sekcje, które STOJĄ BEZ DWUKROPKA, a mimo to kończą wartość poprzedniego pola.
+  // Bez „Key Facts" strona agencji wsiąkała w pole „Online": z adresu „sport-invest.cz" robiło się
+  // „sport-invest.cz Key Facts Players: 70 Players 1st tier: 42 Total market value: 76,8 mln.€".
+  naglowek:['Address', 'Adres', 'Contact', 'Kontakt', 'Anschrift', 'Key Facts', 'Kluczowe fakty',
+            'Social Media Links', 'Rumors', 'Plotki', 'Total market value', 'Players'],
+};
+const WSZYSTKIE_ETYKIETY = Object.values(ETYKIETY_TM).flat()
+  // Od najdłuższej, żeby „ZIP, location" wygrało z samym „ZIP" i nie zostawiło ogona „, location".
+  .sort((a, b)=> b.length - a.length);
+const ucieczka = (s)=> String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const WZORZEC_ETYKIET = WSZYSTKIE_ETYKIETY.map(ucieczka).join('|');
+// Nagłówki ramki („Address", „Contact") stoją BEZ dwukropka, więc nie zatrzymują wartości
+// poprzedniego pola. Bez nich „Country: Niemcy" przed wierszem „Contact" czytało się jako
+// kraj „Niemcy Contact". Są też granicą, choć same niczego nie niosą.
+const WZORZEC_NAGLOWKOW = ETYKIETY_TM.naglowek.map(ucieczka).join('|');
+
+function wartoscEtykiety(blok, warianty){
+  for(const et of warianty){
+    // Wartość kończy się na następnej znanej etykiecie albo na końcu bloku.
+    const re = new RegExp(`(?:^|\\s)${ucieczka(et)}\\s*:\\s*([\\s\\S]*?)`
+      + `(?=(?:^|\\s)(?:${WZORZEC_ETYKIET})\\s*:|(?:^|\\s)(?:${WZORZEC_NAGLOWKOW})(?:\\s|$)|$)`, 'i');
+    const m = blok.match(re);
+    if(!m) continue;
+    const v = m[1].replace(/\s+/g, ' ').trim().replace(/[,;]+$/, '').trim();
+    if(v && v !== '-' && v !== '—') return v;
+  }
+  return '';
+}
+
+function parseRamkiTransfermarkt(tekst){
+  const t = String(tekst || '');
+  const etykietaNazwy = ETYKIETY_TM.nazwa.map(ucieczka).join('|');
+  // Każda ramka zaczyna się od „Name:" — to po nim dzielimy wklejkę na agencje, więc można
+  // wkleić kilka ramek naraz, jedna pod drugą.
+  const bloki = t.split(new RegExp(`(?=(?:^|\\s)(?:${etykietaNazwy})\\s*:)`, 'i')).filter(b=> /\S/.test(b));
+  const wynik = [];
+  bloki.forEach(blok=>{
+    const nazwa = wartoscEtykiety(blok, ETYKIETY_TM.nazwa);
+    if(!nazwa) return;
+    const email = wartoscEtykiety(blok, ETYKIETY_TM.email);
+    const telefon = wartoscEtykiety(blok, ETYKIETY_TM.telefon);
+    const www = wartoscEtykiety(blok, ETYKIETY_TM.www);
+    const kraj = wartoscEtykiety(blok, ETYKIETY_TM.kraj);
+    // „51063 , Köln" — kod pocztowy i miasto w jednej wartości. Miastem jest to, co nie jest liczbą.
+    const miasto = wartoscEtykiety(blok, ETYKIETY_TM.miasto)
+      .split(',').map(x=>x.trim()).filter(x=> x && !/^\d[\d\s-]*$/.test(x)).join(' ');
+    if(!email && !telefon && !www && !kraj && !miasto) return;
+    wynik.push({ nazwa, email: email.toLowerCase(), telefon, www, kraj, miasto });
+  });
+  return wynik;
+}
+
+function parseKontaktyAgencji(tekst){
+  // Ramka z Transfermarktu rozpoznaje się po etykiecie „Name:" — i wtedy nie ma sensu próbować
+  // czytać jej jako tabelki, bo w jednej linijce siedzi pięć różnych pól.
+  const etykietaNazwy = ETYKIETY_TM.nazwa.map(ucieczka).join('|');
+  if(new RegExp(`(?:^|\\s)(?:${etykietaNazwy})\\s*:`, 'i').test(String(tekst || ''))){
+    const z_ramki = parseRamkiTransfermarkt(tekst);
+    if(z_ramki.length) return z_ramki;
+  }
+  const JAK_EMAIL = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i;
+  const JAK_WWW = /^(https?:\/\/|www\.)/i;
+  const JAK_TELEFON = /^[+\d][\d\s()+-]{6,}$/;
+  const wynik = [];
+  String(tekst || '').split(/\r?\n/).forEach(linia=>{
+    const surowa = linia.trim();
+    if(!surowa) return;
+    // Nagłówek arkusza odsiewamy, zanim ktokolwiek uzna go za agencję o nazwie „Agencja".
+    if(/^(lp\.?|agencja|nazwa)\b/i.test(surowa) && /e-?mail/i.test(surowa)) return;
+    const komorki = surowa.split(/\t|\s*[;|]\s*|\s{2,}/).map(x=>x.trim()).filter(Boolean);
+    if(!komorki.length) return;
+    const wpis = { nazwa: '', email: '', telefon: '', www: '', kraj: '', miasto: '' };
+    const reszta = [];
+    komorki.forEach(k=>{
+      // Adres w nawiasach ostrokątnych — tak wkleja się kontakt z programu pocztowego.
+      const wNawiasie = k.match(/<([^\s@>]+@[^\s@>]+)>/);
+      const czysta = wNawiasie ? wNawiasie[1] : k;
+      if(!wpis.email && JAK_EMAIL.test(czysta)){ wpis.email = czysta.toLowerCase(); if(wNawiasie){ reszta.push(k.replace(/<[^>]*>/, '').trim()); } return; }
+      if(!wpis.www && JAK_WWW.test(k)){ wpis.www = k; return; }
+      if(!wpis.telefon && JAK_TELEFON.test(k) && (k.replace(/\D/g,'').length >= 7)){ wpis.telefon = k; return; }
+      reszta.push(k);
+    });
+    let zostalo = reszta.filter(x=> !/^\d{1,4}\.?$/.test(x));
+    // GOŁA DOMENA BEZ „www" — „prosportmanager.com" też jest stroną. Ale tylko wtedy, gdy po jej
+    // zabraniu zostaje jeszcze coś na nazwę: „F-MG.COM" to prawdziwa nazwa agencji z tej bazy
+    // i nie wolno jej zamienić w adres strony, zostawiając wiersz bez nazwy.
+    if(!wpis.www && zostalo.length > 1){
+      const i = zostalo.findIndex(x=> /^[a-z0-9][a-z0-9-]*(\.[a-z0-9-]+)+\.[a-z]{2,6}$/i.test(x) || /^[a-z0-9][a-z0-9-]*\.[a-z]{2,6}$/i.test(x));
+      if(i >= 0){ wpis.www = zostalo[i]; zostalo = zostalo.filter((_,j)=> j !== i); }
+    }
+    // Nazwa to najdłuższy pozostały człon — przy „12 | Pro Sport | biuro@…" numer porządkowy
+    // nie może wygrać z nazwą tylko dlatego, że stoi pierwszy.
+    wpis.nazwa = zostalo.sort((a,b)=> b.length - a.length)[0] || '';
+    if(!wpis.nazwa) return;
+    if(!wpis.email && !wpis.telefon && !wpis.www) return;   // sama nazwa nic tu nie wnosi
+    wynik.push(wpis);
+  });
+  return wynik;
+}
+
+// DOPASOWANIE NAZWY AGENCJI — Z KOŃCÓWKĄ PRAWNĄ I BEZ NIEJ.
+//
+// Transfermarkt podaje pełną nazwę firmy („Sports360 GmbH"), a w naszej bazie ta sama agencja
+// bywa wpisana krócej („Sports360"). Najpierw szukamy dokładnie, a dopiero potem po nazwie
+// obciętej z formy prawnej — i TYLKO wtedy, gdy pasuje dokładnie jedna agencja. Dwie pasujące
+// to niejednoznaczność, a kontakt wpisany nie tej firmie jest gorszy niż brak kontaktu.
+const KONCOWKI_PRAWNE = /\s+(gmbh|ag|ug|kg|mbh|ltd|limited|llc|inc|corp|bv|b\.v\.|nv|sl|s\.l\.|srl|s\.r\.l\.|spa|s\.p\.a\.|sa|s\.a\.|sp\.?\s*z\s*o\.?\s*o\.?|sp\.\s*j\.|s\.c\.|oy|ab|as|aps)\.?$/i;
+const bezKoncowkiPrawnej = (s)=> importNorm(String(s || '').trim().replace(KONCOWKI_PRAWNE, '').trim());
+
+function dopasujAgencjeDoNazwy(nazwa){
+  const dokladnie = DB.agencies.find(a=> importNorm(a.name) === importNorm(nazwa));
+  if(dokladnie) return dokladnie;
+  const skrocona = bezKoncowkiPrawnej(nazwa);
+  if(!skrocona) return null;
+  const luzniej = DB.agencies.filter(a=> bezKoncowkiPrawnej(a.name) === skrocona);
+  return luzniej.length === 1 ? luzniej[0] : null;
+}
+
+// SZABLON ARKUSZA DO UZUPEŁNIENIA KONTAKTÓW.
+//
+// Zgłoszenie (04.12.2026): „jak wprowadzić dane agencji? możesz mi zrobić listę wszystkich
+// agencji w Europie i e-maile do nich, taki plik Excel".
+//
+// Listy adresów nie wymyślę — wymyślony adres wygląda jak prawdziwy i to jest w nim najgorsze.
+// Ale plik, w którym da się je zebrać, i droga powrotna do systemu to już nasza robota.
+// Szablon wychodzi z NAZWAMI AGENCJI, KTÓRE SĄ W BAZIE — kolumna „Agencja" jest wtedy wypełniona
+// dokładnie tak, jak system ją rozpozna, więc nic nie przepadnie na literówce przy wczytywaniu.
+function pobierzSzablonKontaktowAgencji(){
+  if(!XLSX){ alert('Biblioteka do arkuszy nie jest dostępna — odśwież stronę i spróbuj ponownie.'); return; }
+  const agencje = agencjeWidoczne();
+  if(!agencje.length){ alert('Nie ma dla kogo przygotować szablonu.'); return; }
+  const naglowki = ['Agencja','E-mail','Telefon','Strona WWW','Kraj','Miasto','Link Transfermarkt'];
+  const wiersze = agencje.map(a=> [a.name || '', a.email || '', a.phone || '', a.website || '',
+    a.country || '', a.city || '', a.tmLink || '']);
+  const ws = XLSX.utils.aoa_to_sheet([naglowki, ...wiersze]);
+  ws['!cols'] = [{wch:36},{wch:30},{wch:20},{wch:28},{wch:16},{wch:18},{wch:44}];
+  ws['!freeze'] = { xSplit: 0, ySplit: 1 };
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Kontakty agencji');
+  XLSX.writeFile(wb, `szablon_kontakty_agencji_${dzisiaj()}.xlsx`);
+}
+
+// Arkusz z powrotem do postaci, którą czyta parseKontaktyAgencji — czyli do linijek. Nagłówki
+// rozpoznajemy po nazwie, a nie po pozycji: plik wraca po rękach, kolumny bywają poprzestawiane,
+// dopisane albo usunięte. Brak nagłówków też nie jest błędem — wtedy linijka idzie po staremu,
+// a pola rozpoznają się po zawartości.
+function arkuszKontaktowNaLinijki(wiersze){
+  if(!wiersze || !wiersze.length) return '';
+  const norm = (x)=> String(x || '').toLowerCase().normalize('NFD').replace(/\p{M}/gu,'').replace(/[^a-z]/g,'');
+  const naglowek = (wiersze[0] || []).map(norm);
+  const kol = (warianty)=> naglowek.findIndex(h=> warianty.some(w=> h === w || h.startsWith(w)));
+  const iNazwa = kol(['agencja','nazwa','name']);
+  const iMail = kol(['email','emaill','mail','adresemail']);
+  const maNaglowki = iNazwa >= 0 && iMail >= 0;
+  const dane = maNaglowki ? wiersze.slice(1) : wiersze;
+  if(!maNaglowki) return dane.map(w=> (w || []).map(x=> String(x == null ? '' : x).trim()).filter(Boolean).join(' | ')).join('\n');
+  const iTel = kol(['telefon','phone','tel']);
+  const iWww = kol(['strona','www','website','online']);
+  const iKraj = kol(['kraj','country','land']);
+  const iMiasto = kol(['miasto','city','location']);
+  const wez = (w, i)=> (i >= 0 && w[i] != null) ? String(w[i]).trim() : '';
+  return dane.map(w=>{
+    if(!w) return '';
+    const nazwa = wez(w, iNazwa);
+    if(!nazwa) return '';
+    // Składamy tekst w postaci etykietowanej — tej samej, którą czyta ramka z Transfermarktu.
+    // Dzięki temu wartości ze spacjami (miasto „Zielona Góra") nie rozpadają się na kawałki.
+    const czesci = [`Name: ${nazwa}`];
+    const d = (et, v)=>{ if(v) czesci.push(`${et}: ${v}`); };
+    d('E-mail', wez(w, iMail));
+    d('Telefon', wez(w, iTel));
+    d('Online', wez(w, iWww));
+    d('Country', wez(w, iKraj));
+    d('ZIP, location', wez(w, iMiasto));
+    return czesci.length > 1 ? czesci.join(' ') : '';
+  }).filter(Boolean).join('\n');
+}
+
+function openKontaktyAgencjiModal(){
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  let wklejka = '';
+  let rozpoznane = [];
+  let nadpisuj = false;
+
+  // Co ta wklejka zrobi z bazą — policzone PRZED kliknięciem, nie po.
+  function podzial(){
+    const doZapisu = [], bezZmian = [], nieznane = [];
+    rozpoznane.forEach(w=>{
+      const a = dopasujAgencjeDoNazwy(w.nazwa);
+      if(!a){ nieznane.push(w); return; }
+      const zmiany: any = {};
+      if(w.email && (nadpisuj || !a.email) && a.email !== w.email) zmiany.email = w.email;
+      if(w.telefon && (nadpisuj || !a.phone) && a.phone !== w.telefon) zmiany.phone = w.telefon;
+      if(w.www && (nadpisuj || !a.website) && a.website !== w.www) zmiany.website = w.www;
+      // Kraj i miasto przychodzą z tej samej ramki co adres — w bazie ma je 45 i 2 agencje
+      // odpowiednio, więc szkoda byłoby je wyrzucić tylko dlatego, że pytanie dotyczyło e-maili.
+      if(w.kraj && (nadpisuj || !a.country) && a.country !== w.kraj) zmiany.country = w.kraj;
+      if(w.miasto && (nadpisuj || !a.city) && a.city !== w.miasto) zmiany.city = w.miasto;
+      if(Object.keys(zmiany).length) doZapisu.push({ ...w, agencja: a, zmiany });
+      else bezZmian.push({ ...w, agencja: a });
+    });
+    return { doZapisu, bezZmian, nieznane };
+  }
+
+  function draw(){
+    const { doZapisu, bezZmian, nieznane } = rozpoznane.length
+      ? podzial() : { doZapisu: [], bezZmian: [], nieznane: [] };
+    const bezMaila = DB.agencies.filter(a=> !a.email).length;
+    overlay.innerHTML = `
+    <div class="modal" style="max-width:820px;">
+      <h3>📧 Wklej kontakty agencji</h3>
+      <p class="note" style="margin-top:0;">Uzupełnia <strong>e-mail, telefon i stronę</strong> agencjom,
+      które już są w bazie — dopasowuje po nazwie. Nowych agencji nie zakłada: od tego jest
+      „Wgraj listę agencji". Dziś bez adresu e-mail jest <strong>${bezMaila}</strong> z ${DB.agencies.length}.</p>
+
+      <div class="field-wrap" style="margin-bottom:10px;">
+        <label class="field">Wklej listę (Ctrl+V)</label>
+        <textarea id="kontakty-agencji-wklejka" rows="8" placeholder="Pro Sport Manager; biuro@prosportmanager.com; +48 600 100 200; prosportmanager.com
+Fabryka Futbolu	office@fabrykafutbolu.pl
+UNIDOS | info@unidos.com.pl" style="font-size:11.5px;font-family:monospace;">${esc(wklejka)}</textarea>
+        <div class="note" style="margin-top:5px;font-size:11px;"><strong>Najprościej:</strong> wejdź na stronę agencji
+        na Transfermarkcie, zaznacz ramkę „Address / Contact" i wklej ją tutaj w całości — razem z etykietami
+        „Name:", „E-mail:", „Online:". Możesz wkleić kilka ramek jedna pod drugą.<br>
+        Działa też zwykła tabelka: kolejność kolumn dowolna — adres poznaję po „@",
+        stronę po „www", telefon po cyfrach. Rozdzielaj tabulatorem, średnikiem, kreską pionową albo dwiema spacjami.
+        Możesz wkleić prosto z Excela.</div>
+      </div>
+      <label style="display:flex;align-items:center;gap:6px;font-size:13px;margin-bottom:10px;cursor:pointer;">
+        <input type="checkbox" id="kontakty-nadpisuj" ${nadpisuj?'checked':''}>
+        <span>Nadpisuj dane, które już są wpisane</span>
+        <span class="note" style="margin:0;">— domyślnie uzupełniam tylko puste pola</span>
+      </label>
+      <div class="modal-actions" style="justify-content:flex-start;margin-top:0;gap:10px;flex-wrap:wrap;">
+        <button class="secondary" data-action="kontakty-agencji-rozpoznaj">Rozpoznaj</button>
+        <label class="secondary" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px;"
+               title="Wczytaj wypełniony arkusz — treść trafi do pola wyżej, do sprawdzenia">
+          📄 Wczytaj plik (Excel / CSV)
+          <input type="file" id="kontakty-agencji-plik" accept=".xlsx,.xls,.csv,.txt" style="display:none;">
+        </label>
+        <button class="link-btn" data-action="kontakty-agencji-szablon"
+          title="Arkusz z nazwami agencji z bazy i pustymi kolumnami na kontakt — do wypełnienia i wczytania z powrotem">⤓ Pobierz szablon</button>
+      </div>
+
+      ${rozpoznane.length ? `
+        <div style="border-top:1px solid var(--border);padding-top:10px;margin-top:12px;">
+          <p class="note" style="margin-top:0;">Z wklejki odczytałem <strong>${rozpoznane.length}</strong>:
+            do zapisania <strong>${doZapisu.length}</strong>,
+            bez zmian <strong>${bezZmian.length}</strong>,
+            nierozpoznanych <strong>${nieznane.length}</strong>.</p>
+          <div style="max-height:300px;overflow:auto;">
+            <table><thead><tr><th>Agencja</th><th>E-mail</th><th>Telefon</th><th>Strona</th><th>Kraj, miasto</th><th></th></tr></thead>
+            <tbody>
+            ${doZapisu.map(w=>`<tr>
+              <td><strong>${esc(w.agencja.name)}</strong></td>
+              <td style="font-size:12px;">${esc(w.zmiany.email || w.agencja.email || '—')}</td>
+              <td style="font-size:12px;">${esc(w.zmiany.phone || w.agencja.phone || '—')}</td>
+              <td style="font-size:12px;">${esc(w.zmiany.website || w.agencja.website || '—')}</td>
+              <td style="font-size:12px;">${esc([w.zmiany.city || w.agencja.city, w.zmiany.country || w.agencja.country].filter(Boolean).join(', ') || '—')}</td>
+              <td style="font-size:11px;color:var(--good);">zapiszę ${esc(Object.keys(w.zmiany).length === 1 ? '1 pole' : Object.keys(w.zmiany).length + ' pola')}</td>
+            </tr>`).join('')}
+            ${bezZmian.map(w=>`<tr style="opacity:.6;">
+              <td>${esc(w.agencja.name)}</td>
+              <td style="font-size:12px;">${esc(w.agencja.email || '—')}</td>
+              <td style="font-size:12px;">${esc(w.agencja.phone || '—')}</td>
+              <td style="font-size:12px;">${esc(w.agencja.website || '—')}</td>
+              <td style="font-size:12px;">${esc([w.agencja.city, w.agencja.country].filter(Boolean).join(', ') || '—')}</td>
+              <td style="font-size:11px;color:var(--ink-soft);">to samo już jest</td>
+            </tr>`).join('')}
+            ${nieznane.map((w,i)=>`<tr style="opacity:.85;">
+              <td><label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+                <input type="checkbox" class="agencja-nowa-check" data-idx="${i}" checked>
+                <span>${esc(w.nazwa)}</span></label></td>
+              <td style="font-size:12px;">${esc(w.email || '—')}</td>
+              <td style="font-size:12px;">${esc(w.telefon || '—')}</td>
+              <td style="font-size:12px;">${esc(w.www || '—')}</td>
+              <td style="font-size:12px;">${esc([w.miasto, w.kraj].filter(Boolean).join(', ') || '—')}</td>
+              <td style="font-size:11px;color:var(--gold-dark);">nowa — założę ją</td>
+            </tr>`).join('')}
+            </tbody></table>
+          </div>
+          ${nieznane.length ? `<p class="note" style="margin:8px 0 0;font-size:11.5px;">
+            <strong>Zaznaczone nowe agencje założę razem z kontaktem.</strong> Jeśli któraś to tylko inna
+            pisownia nazwy agencji, którą już masz — odznacz ją i popraw nazwę we wklejce, żeby nie
+            powstał dubel. Dopasowuję po nazwie, więc sama różnica w pisowni wystarczy, żeby firma
+            wyglądała na nową.</p>` : ''}
+        </div>
+        ${(doZapisu.length || nieznane.length) ? `<div class="modal-actions" style="justify-content:flex-start;gap:10px;flex-wrap:wrap;">
+          ${doZapisu.length ? `<button class="gold" data-action="kontakty-agencji-zapisz">Uzupełnij ${doZapisu.length}</button>` : ''}
+          ${nieznane.length ? `<button class="gold" data-action="kontakty-agencji-dodaj-nowe">+ Załóż zaznaczone nowe</button>` : ''}
+        </div>` : ''}
+      ` : ''}
+
+      <div class="modal-actions">
+        <button class="secondary" data-action="close-modal">Zamknij</button>
+      </div>
+    </div>`;
+    wire();
+  }
+
+  function wire(){
+    overlay.querySelectorAll<HTMLElement>('[data-action="close-modal"]').forEach(b=>b.onclick=()=>{ overlay.remove(); render(); });
+    const ta = overlay.querySelector('#kontakty-agencji-wklejka') as HTMLTextAreaElement;
+    if(ta) ta.oninput = ()=>{ wklejka = ta.value; };
+    const chk = overlay.querySelector('#kontakty-nadpisuj') as HTMLInputElement;
+    if(chk) chk.onchange = ()=>{ nadpisuj = chk.checked; if(rozpoznane.length) draw(); };
+    overlay.querySelectorAll<HTMLElement>('[data-action="kontakty-agencji-szablon"]').forEach(b=>b.onclick=()=>{
+      try{ pobierzSzablonKontaktowAgencji(); }
+      catch(e){ console.error(e); alert('Nie udało się przygotować szablonu: ' + (e.message||e)); }
+    });
+    const plik = overlay.querySelector('#kontakty-agencji-plik') as HTMLInputElement;
+    if(plik) plik.onchange = async ()=>{
+      const f = plik.files && plik.files[0];
+      if(!f) return;
+      try{
+        const buf = await new Promise<ArrayBuffer>((res, rej)=>{
+          const r = new FileReader();
+          r.onload = ()=> res(r.result as ArrayBuffer);
+          r.onerror = ()=> rej(new Error('Nie udało się odczytać pliku.'));
+          r.readAsArrayBuffer(f);
+        });
+        const wb = XLSX.read(buf, { type: 'array' });
+        const ws = wb.Sheets[wb.SheetNames[0]];
+        const wiersze = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', blankrows: false });
+        const tekst = arkuszKontaktowNaLinijki(wiersze as any[]);
+        if(!tekst){ alert('W tym arkuszu nie znalazłem ani jednej agencji z kontaktem.\n\nPotrzebna jest kolumna z nazwą agencji i co najmniej jedna z kontaktem.'); return; }
+        // Treść ląduje w polu, a nie od razu na liście — ten sam zwyczaj co przy zrzutach
+        // ekranu w zakładce Talent: najpierw patrzysz, co odczytałem, potem zapisujesz.
+        wklejka = tekst;
+        rozpoznane = parseKontaktyAgencji(tekst);
+        draw();
+      }catch(e){
+        console.error(e);
+        alert('Nie udało się wczytać pliku: ' + ((e && e.message) || e));
+      }finally{ plik.value = ''; }
+    };
+    overlay.querySelectorAll<HTMLElement>('[data-action="kontakty-agencji-rozpoznaj"]').forEach(b=>b.onclick=()=>{
+      wklejka = ta ? ta.value : wklejka;
+      rozpoznane = parseKontaktyAgencji(wklejka);
+      if(!rozpoznane.length){
+        alert('Nie odczytałem ani jednego kontaktu.\n\nKażda linijka musi mieć nazwę agencji i co najmniej jedną rzecz do wpisania: adres e-mail, telefon albo stronę.');
+        return;
+      }
+      draw();
+    });
+    overlay.querySelectorAll<HTMLElement>('[data-action="kontakty-agencji-dodaj-nowe"]').forEach(b=>b.onclick=async()=>{
+      // ZAKŁADANIE AGENCJI Z RAMKI — dopisane na prośbę z 04.12.2026: „zrób tak, żeby można było
+      // wgrać, jak zczytuję ich dane, i dodanie jej do listy". Wcześniej import świadomie nie
+      // zakładał firm, żeby literówka w nazwie nie robiła dubla. Dlatego nie dzieje się to samo:
+      // każdą nową agencję trzeba zostawić zaznaczoną, a lista pokazuje je przed zapisem.
+      const { nieznane } = podzial();
+      const wybrane = Array.from(overlay.querySelectorAll('.agencja-nowa-check:checked'))
+        .map((c: any)=> nieznane[Number(c.dataset.idx)]).filter(Boolean);
+      if(!wybrane.length){ alert('Nie zaznaczyłeś żadnej nowej agencji.'); return; }
+      const dzis = dzisiaj();
+      wybrane.forEach(w=>{
+        DB.agencies.push({
+          id: uid('AG'), name: w.nazwa, tmLink: '', country: w.kraj || '', city: w.miasto || '',
+          email: w.email || '', phone: w.telefon || '', website: w.www || '', notes: '',
+          licensed: false, logoUrl: '', dateAdded: dzis,
+        } as any);
+      });
+      const ok = await saveAgencies();
+      if(!ok){
+        // Nieudany zapis nie może zostawić agencji w pamięci przeglądarki — po odświeżeniu
+        // i tak by zniknęły, a do tego czasu udawałyby zapisane.
+        wybrane.forEach(w=>{ const i = DB.agencies.findIndex(a=> a.name === w.nazwa && !a.tmLink); if(i >= 0) DB.agencies.splice(i, 1); });
+        alert('Nie udało się zapisać.' + powodNieudanegoZapisu());
+        return;
+      }
+      overlay.remove();
+      render();
+      pokazPotwierdzenie(`Założono ${wybrane.length} ${wybrane.length === 1 ? 'agencję' : 'agencji'} razem z kontaktem.`, 'ok');
+    });
+    overlay.querySelectorAll<HTMLElement>('[data-action="kontakty-agencji-zapisz"]').forEach(b=>b.onclick=async()=>{
+      const { doZapisu } = podzial();
+      if(!doZapisu.length) return;
+      doZapisu.forEach(w=> Object.assign(w.agencja, w.zmiany));
+      const ok = await saveAgencies();
+      if(!ok){
+        alert('Nie udało się zapisać.' + powodNieudanegoZapisu());
+        return;
+      }
+      overlay.remove();
+      render();
+      pokazPotwierdzenie(`Uzupełniono kontakt przy ${doZapisu.length} ${doZapisu.length === 1 ? 'agencji' : 'agencjach'}.`, 'ok');
+    });
+  }
+
+  draw();
+  document.body.appendChild(overlay);
 }
 
 function openAgenciesImportModal(){
@@ -30643,6 +31350,7 @@ const AKCJE_BEZ_KLIENTA = new Set([
   'delete-rocznik','scal-zawodnikow','save-opis','manage-transfer-history','save-transfer-history',
   'add-club','edit-club','save-club','delete-club','merge-duplicates','merge-go','pokaz-duplikaty',
   'add-agency','edit-agency','save-agency','delete-agency','delete-selected-agencies','unlink-agency',
+  'kontakty-agencji','kontakty-agencji-rozpoznaj','kontakty-agencji-zapisz','kontakty-agencji-szablon','kontakty-agencji-dodaj-nowe',
   'add-agent','edit-agent','save-agent','delete-agent','toggle-agent','agency-migrate',
   'add-setting','del-setting','remove-sponsor','save-tm-url','save-quick-stats',
   // 2. Aktualizacja danych
@@ -30663,6 +31371,10 @@ const AKCJE_BEZ_KLIENTA = new Set([
   // wyniesienia jednym kliknięciem — bo wtedy kwartalny abonament wystarczy, żeby zabrać
   // ze sobą to, co najcenniejsze, i nie wrócić.
   'contacts-export-excel','contacts-export-pdf',
+  // EKSPORT AGENCJI — z tego samego powodu co kontakty. Spis agencji z nazwiskami menedżerów,
+  // telefonami i wielkością portfela to dorobek lat pracy. Klient ma go do PRACY, nie do
+  // wyniesienia jednym kliknięciem.
+  'agencje-arkusz','agencje-pdf',
   'talent-rocznik-zbiorczo','contacts-fill-clubs','contacts-fill-addresses','contacts-merge-duplicates','contacts-download-template','download-match-template',
   'manage-tabs','wagi-poziomu-zapisz','wagi-poziomu-domyslne','radar-punkt-odniesienia',
 ]);
