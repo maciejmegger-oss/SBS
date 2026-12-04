@@ -1,0 +1,114 @@
+// Wklejanie kontaktów do agencji, które już są w bazie.
+//
+// ZGŁOSZENIE (04.12.2026): „zweryfikuj i uzupełnij wszystkie adresy e-mail i wprowadź do systemu".
+// W bazie jest 444 agencje, a adres e-mail ma dziewięć. Pozostałych 435 nikt nie wpisze ręcznie,
+// więc adresy mają wchodzić jednym wklejeniem — z arkusza, ze strony agencji albo z korespondencji.
+//
+// Źródła są różne, więc kolejność kolumn jest dowolna i rozpoznajemy po ZAWARTOŚCI komórki.
+// Ten test pilnuje właśnie tego rozpoznawania oraz jednej zasady: import NIE zakłada agencji.
+// Nazwa, której nie ma w bazie, trafia na listę nierozpoznanych — kontakt wpisany nie tej firmie
+// jest gorszy niż brak kontaktu.
+//
+// Uruchomienie:  node scripts/test-kontakty-agencji.mjs
+import fs from "node:fs";
+
+const zrodlo = fs.readFileSync("src/main.ts", "utf8");
+let bledy = 0;
+const sprawdz = (opis, warunek, dodatek = "") => {
+  console.log(`${warunek ? "  OK  " : " BŁĄD "} ${opis}${warunek ? "" : "   " + JSON.stringify(dodatek)}`);
+  if (!warunek) bledy++;
+};
+const wytnij = (nazwa, wzor) => {
+  const m = zrodlo.match(wzor);
+  if (!m) { console.error(`Nie znalazłem ${nazwa} w src/main.ts — test i kod się rozjechały.`); process.exit(1); }
+  return m[0];
+};
+
+const parse = new Function(
+  `${wytnij("parseKontaktyAgencji", /function parseKontaktyAgencji\(tekst\)\{[\s\S]*?\n\}/)}\n return parseKontaktyAgencji;`)();
+
+console.log("\n1. Kolejność kolumn jest dowolna");
+{
+  const a = parse("Pro Sport Manager; biuro@prosportmanager.com; +48 600 100 200; prosportmanager.com")[0];
+  sprawdz("nazwa", a.nazwa === "Pro Sport Manager", a.nazwa);
+  sprawdz("e-mail", a.email === "biuro@prosportmanager.com", a.email);
+  sprawdz("telefon", a.telefon === "+48 600 100 200", a.telefon);
+  sprawdz("strona", a.www === "prosportmanager.com", a.www);
+
+  // Ta sama linijka z kolumnami w innej kolejności musi dać ten sam wynik.
+  const b = parse("info@unidos.com.pl | UNIDOS | www.unidos.com.pl")[0];
+  sprawdz("adres rozpoznany mimo pierwszej pozycji", b.email === "info@unidos.com.pl", b.email);
+  sprawdz("nazwa mimo drugiej pozycji", b.nazwa === "UNIDOS", b.nazwa);
+  sprawdz("strona po „www”", b.www === "www.unidos.com.pl", b.www);
+}
+
+console.log("\n2. Rozdzielniki, które naprawdę się trafiają");
+{
+  sprawdz("tabulator (wklejka z Excela)",
+    parse("Fabryka Futbolu\toffice@fabrykafutbolu.pl")[0].email === "office@fabrykafutbolu.pl");
+  sprawdz("średnik", parse("BMG-SPORT; info@bmgsport.pl")[0].email === "info@bmgsport.pl");
+  sprawdz("kreska pionowa", parse("BMG-SPORT | info@bmgsport.pl")[0].email === "info@bmgsport.pl");
+  sprawdz("dwie spacje", parse("BMG-SPORT  info@bmgsport.pl")[0].email === "info@bmgsport.pl");
+  // Kontakt skopiowany z programu pocztowego: „Nazwa <adres>".
+  const z = parse("FairSport Agency <info@fairsport.net>")[0];
+  sprawdz("adres w nawiasach ostrokątnych", z.email === "info@fairsport.net", z.email);
+  sprawdz("…a nazwa zostaje bez nawiasu", z.nazwa === "FairSport Agency", z.nazwa);
+}
+
+console.log("\n3. Czego NIE bierzemy za dane");
+{
+  sprawdz("nagłówek arkusza odpada",
+    parse("Lp.\tAgencja\tE-mail\tTelefon\nUNIDOS\tinfo@unidos.com.pl").length === 1);
+  // Numer porządkowy z arkusza nie może wygrać z nazwą tylko dlatego, że stoi pierwszy.
+  const a = parse("12 | Pro Sport | biuro@prosport.pl")[0];
+  sprawdz("numer porządkowy nie jest nazwą", a.nazwa === "Pro Sport", a.nazwa);
+  sprawdz("sama nazwa, bez kontaktu, nic nie wnosi", parse("Jakaś Agencja").length === 0);
+  sprawdz("puste linijki pomijane", parse("\n\n  \n").length === 0);
+  // Krótki ciąg cyfr to nie telefon — przy „Agencja; 2024" nie wolno zapisać roku jako numeru.
+  sprawdz("za krótka liczba to nie telefon", parse("Agencja; 2024").length === 0);
+  sprawdz("tekst bez @ nie jest adresem", parse("Agencja; nie-adres")[0] === undefined);
+}
+
+console.log("\n3b. Nazwa agencji, która wygląda jak domena");
+{
+  // „F-MG.COM" to prawdziwa nazwa agencji z tej bazy. Gdyby goła domena zawsze wygrywała
+  // z nazwą, ten wiersz zostałby bez nazwy i wypadłby z importu po cichu.
+  const a = parse("F-MG.COM; biuro@f-mg.com")[0];
+  sprawdz("sama nazwa-domena zostaje nazwą", a.nazwa === "F-MG.COM", a.nazwa);
+  sprawdz("…i nie jest brana za stronę", a.www === "", a.www);
+  // Gdy w linijce jest i nazwa, i domena, domena jest stroną.
+  const b = parse("Pro Sport Manager; prosportmanager.com; biuro@prosportmanager.com")[0];
+  sprawdz("obok nazwy domena jest stroną", b.www === "prosportmanager.com" && b.nazwa === "Pro Sport Manager",
+    `${b.nazwa} / ${b.www}`);
+}
+
+console.log("\n4. Wielkość liter w adresie");
+{
+  // Adresy bywają wklejane WIELKIMI literami z pism i wizytówek; w bazie mają być jednolite.
+  sprawdz("adres zapisywany małymi literami",
+    parse("UNIDOS; INFO@UNIDOS.COM.PL")[0].email === "info@unidos.com.pl",
+    parse("UNIDOS; INFO@UNIDOS.COM.PL")[0].email);
+}
+
+console.log("\n5. Zasady importu w aplikacji");
+{
+  const kod = wytnij("openKontaktyAgencjiModal", /function openKontaktyAgencjiModal\(\)\{[\s\S]*?\n\}\n\nfunction openAgenciesImportModal/);
+  // NAJWAŻNIEJSZE: ten import nie zakłada agencji. Nazwa z literówką ma trafić na listę
+  // nierozpoznanych, a nie założyć dubla obok istniejącej firmy.
+  sprawdz("nie tworzy nowych agencji", !/DB\.agencies\.push/.test(kod));
+  sprawdz("dopasowuje po znormalizowanej nazwie", /importNorm\(x\.name\) === importNorm\(w\.nazwa\)/.test(kod));
+  sprawdz("nierozpoznane są pokazywane", /nieznane\.push\(w\)/.test(kod));
+  // Domyślnie uzupełniamy tylko puste pola — ręcznie wpisany kontakt jest pewniejszy niż wklejka.
+  sprawdz("domyślnie tylko puste pola", /\(nadpisuj \|\| !a\.email\)/.test(kod));
+  sprawdz("nadpisywanie wymaga świadomego zaznaczenia", /id="kontakty-nadpisuj"/.test(kod));
+  sprawdz("podgląd przed zapisem", /Rozpoznaj<\/button>/.test(kod));
+  sprawdz("zapis przez saveAgencies", /await saveAgencies\(\)/.test(kod));
+  sprawdz("nieudany zapis jest zgłaszany", /powodNieudanegoZapisu\(\)/.test(kod));
+  sprawdz("przycisk stoi w pasku Menedżerów", /data-action="kontakty-agencji"/.test(zrodlo));
+  sprawdz("przycisk jest podpięty", /\[data-action="kontakty-agencji"\]'\)\.forEach/.test(zrodlo));
+  sprawdz("wpisywanie danych niedostępne dla konta klienta",
+    /'kontakty-agencji','kontakty-agencji-rozpoznaj','kontakty-agencji-zapisz',/.test(zrodlo));
+}
+
+console.log(bledy ? `\nBŁĘDÓW: ${bledy}\n` : "\nWszystko w porządku.\n");
+process.exit(bledy ? 1 : 0);
