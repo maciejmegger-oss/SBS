@@ -207,12 +207,13 @@ for k in CAREER:
 
 GRADS = [("Jakub Moder", "Feyenoord Rotterdam", "€10m"), ("Michał Skóraś", "KAA Gent", "€4m"),
          ("Bartosz Mrozek", "Lech Poznań", "€2.8m"), ("Tymoteusz Puchacz", "Sabah FK", "€1.5m"),
-         ("Mateusz Skrzypczak", "Lech Poznań", "€1.5m"), ("Kacper Chodyna", "Legia Warsaw", "€400k"),
+         ("Mateusz Skrzypczak", "Lech Poznań", "€1.5m"), ("Kacper Trelowski", "RKS Raków Częstochowa", "€700k"),
+         ("Kacper Chodyna", "Legia Warsaw", "€400k"),
          ("Kamil Jóźwiak", "Jagiellonia Białystok", "€400k"), ("Jakub Budnicki", "Polonia Warsaw", "€300k"),
          ("Serafin Szota", "Arka Gdynia", "€250k"), ("Patryk Janasik", "Polonia Warsaw", "€250k"),
          ("Dawid Kurminowski", "Kalamata FC (Greece)", "€230k"), ("Oskar Krzyżak", "Polonia Bytom", "€200k"),
          ("Paweł Tupaj", "Chrobry Głogów", "€200k"), ("Marek Mróz", "Polonia Warsaw", "€150k"),
-         ("Bartosz Szczepankiewicz", "Lechia Gdańsk", ""), ("Kacper Trelowski", "RKS Raków Częstochowa", "")]
+         ("Bartosz Szczepankiewicz", "Lechia Gdańsk", ""), ("Kacper Trelowski", "RKS Raków Częstochowa", "€700k")]
 
 CSS = f"""
 @page {{ size: 210mm 297mm; margin: 0 }}
