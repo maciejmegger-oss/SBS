@@ -126,6 +126,33 @@ console.log("\n4. Wielkość liter w adresie");
     parse("UNIDOS; INFO@UNIDOS.COM.PL")[0].email);
 }
 
+console.log("\n4b. Arkusz Excela zamieniony na linijki");
+{
+  const naLinijki = new Function(
+    `${wytnij("arkuszKontaktowNaLinijki", /function arkuszKontaktowNaLinijki\(wiersze\)\{[\s\S]*?\n\}/)}\n return arkuszKontaktowNaLinijki;`)();
+
+  // Nagłówki rozpoznajemy po NAZWIE, nie po pozycji: plik wraca po rękach, kolumny bywają
+  // poprzestawiane albo dopisane.
+  const tekst = naLinijki([
+    ["Kraj", "Agencja", "Telefon", "E-mail", "Miasto"],
+    ["Polska", "UNIDOS", "+48 608088339", "info@unidos.com.pl", "Zielona Góra"],
+  ]);
+  const w = parse(tekst);
+  sprawdz("kolumny w dowolnej kolejności", w.length === 1 && w[0].nazwa === "UNIDOS", w[0]);
+  sprawdz("e-mail z kolumny", w[0] && w[0].email === "info@unidos.com.pl", w[0] && w[0].email);
+  sprawdz("telefon z kolumny", w[0] && w[0].telefon === "+48 608088339", w[0] && w[0].telefon);
+  // Miasto ze spacją w środku nie może się rozpaść na „Zielona" i „Góra".
+  sprawdz("miasto ze spacją zostaje całe", w[0] && w[0].miasto === "Zielona Góra", w[0] && w[0].miasto);
+  sprawdz("kraj z kolumny", w[0] && w[0].kraj === "Polska", w[0] && w[0].kraj);
+
+  // Wiersz bez kontaktu nie wnosi nic — i nie ma go po co przepuszczać dalej.
+  const pusty = naLinijki([["Agencja", "E-mail"], ["Jakaś Agencja", ""]]);
+  sprawdz("agencja bez kontaktu odpada", parse(pusty).length === 0, pusty);
+  // Arkusz bez nagłówków wraca do starego czytania po zawartości.
+  const bezNaglowkow = naLinijki([["KFM", "biuro@kfm.pl"]]);
+  sprawdz("arkusz bez nagłówków też działa", parse(bezNaglowkow)[0].email === "biuro@kfm.pl", bezNaglowkow);
+}
+
 console.log("\n5. Zasady importu w aplikacji");
 {
   const kod = wytnij("openKontaktyAgencjiModal", /function openKontaktyAgencjiModal\(\)\{[\s\S]*?\n\}\n\nfunction openAgenciesImportModal/);
@@ -147,6 +174,13 @@ console.log("\n5. Zasady importu w aplikacji");
   sprawdz("nieudany zapis jest zgłaszany", /powodNieudanegoZapisu\(\)/.test(kod));
   sprawdz("przycisk stoi w pasku Menedżerów", /data-action="kontakty-agencji"/.test(zrodlo));
   sprawdz("przycisk jest podpięty", /\[data-action="kontakty-agencji"\]'\)\.forEach/.test(zrodlo));
+  // Praca w Excelu musi domykać się w obie strony: szablon wychodzi, wypełniony plik wraca.
+  sprawdz("szablon wychodzi z nazwami agencji z bazy",
+    /function pobierzSzablonKontaktowAgencji\(\)\{[\s\S]*?const agencje = agencjeWidoczne\(\);/.test(zrodlo));
+  sprawdz("w szablonie jest kolumna na e-mail", /'Agencja','E-mail','Telefon','Strona WWW','Kraj','Miasto'/.test(zrodlo));
+  sprawdz("plik wczytuje się z powrotem", /XLSX\.read\(buf, \{ type: 'array' \}\)[\s\S]{0,400}arkuszKontaktowNaLinijki/.test(zrodlo));
+  // Wczytana treść ląduje w polu do sprawdzenia, a nie od razu w bazie.
+  sprawdz("wczytany plik najpierw pokazuje podgląd", /wklejka = tekst;\s*\n\s*rozpoznane = parseKontaktyAgencji\(tekst\);/.test(zrodlo));
   sprawdz("wpisywanie danych niedostępne dla konta klienta",
     /'kontakty-agencji','kontakty-agencji-rozpoznaj','kontakty-agencji-zapisz',/.test(zrodlo));
 }

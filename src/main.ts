@@ -26139,6 +26139,66 @@ function dopasujAgencjeDoNazwy(nazwa){
   return luzniej.length === 1 ? luzniej[0] : null;
 }
 
+// SZABLON ARKUSZA DO UZUPEŁNIENIA KONTAKTÓW.
+//
+// Zgłoszenie (04.12.2026): „jak wprowadzić dane agencji? możesz mi zrobić listę wszystkich
+// agencji w Europie i e-maile do nich, taki plik Excel".
+//
+// Listy adresów nie wymyślę — wymyślony adres wygląda jak prawdziwy i to jest w nim najgorsze.
+// Ale plik, w którym da się je zebrać, i droga powrotna do systemu to już nasza robota.
+// Szablon wychodzi z NAZWAMI AGENCJI, KTÓRE SĄ W BAZIE — kolumna „Agencja" jest wtedy wypełniona
+// dokładnie tak, jak system ją rozpozna, więc nic nie przepadnie na literówce przy wczytywaniu.
+function pobierzSzablonKontaktowAgencji(){
+  if(!XLSX){ alert('Biblioteka do arkuszy nie jest dostępna — odśwież stronę i spróbuj ponownie.'); return; }
+  const agencje = agencjeWidoczne();
+  if(!agencje.length){ alert('Nie ma dla kogo przygotować szablonu.'); return; }
+  const naglowki = ['Agencja','E-mail','Telefon','Strona WWW','Kraj','Miasto','Link Transfermarkt'];
+  const wiersze = agencje.map(a=> [a.name || '', a.email || '', a.phone || '', a.website || '',
+    a.country || '', a.city || '', a.tmLink || '']);
+  const ws = XLSX.utils.aoa_to_sheet([naglowki, ...wiersze]);
+  ws['!cols'] = [{wch:36},{wch:30},{wch:20},{wch:28},{wch:16},{wch:18},{wch:44}];
+  ws['!freeze'] = { xSplit: 0, ySplit: 1 };
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Kontakty agencji');
+  XLSX.writeFile(wb, `szablon_kontakty_agencji_${dzisiaj()}.xlsx`);
+}
+
+// Arkusz z powrotem do postaci, którą czyta parseKontaktyAgencji — czyli do linijek. Nagłówki
+// rozpoznajemy po nazwie, a nie po pozycji: plik wraca po rękach, kolumny bywają poprzestawiane,
+// dopisane albo usunięte. Brak nagłówków też nie jest błędem — wtedy linijka idzie po staremu,
+// a pola rozpoznają się po zawartości.
+function arkuszKontaktowNaLinijki(wiersze){
+  if(!wiersze || !wiersze.length) return '';
+  const norm = (x)=> String(x || '').toLowerCase().normalize('NFD').replace(/\p{M}/gu,'').replace(/[^a-z]/g,'');
+  const naglowek = (wiersze[0] || []).map(norm);
+  const kol = (warianty)=> naglowek.findIndex(h=> warianty.some(w=> h === w || h.startsWith(w)));
+  const iNazwa = kol(['agencja','nazwa','name']);
+  const iMail = kol(['email','emaill','mail','adresemail']);
+  const maNaglowki = iNazwa >= 0 && iMail >= 0;
+  const dane = maNaglowki ? wiersze.slice(1) : wiersze;
+  if(!maNaglowki) return dane.map(w=> (w || []).map(x=> String(x == null ? '' : x).trim()).filter(Boolean).join(' | ')).join('\n');
+  const iTel = kol(['telefon','phone','tel']);
+  const iWww = kol(['strona','www','website','online']);
+  const iKraj = kol(['kraj','country','land']);
+  const iMiasto = kol(['miasto','city','location']);
+  const wez = (w, i)=> (i >= 0 && w[i] != null) ? String(w[i]).trim() : '';
+  return dane.map(w=>{
+    if(!w) return '';
+    const nazwa = wez(w, iNazwa);
+    if(!nazwa) return '';
+    // Składamy tekst w postaci etykietowanej — tej samej, którą czyta ramka z Transfermarktu.
+    // Dzięki temu wartości ze spacjami (miasto „Zielona Góra") nie rozpadają się na kawałki.
+    const czesci = [`Name: ${nazwa}`];
+    const d = (et, v)=>{ if(v) czesci.push(`${et}: ${v}`); };
+    d('E-mail', wez(w, iMail));
+    d('Telefon', wez(w, iTel));
+    d('Online', wez(w, iWww));
+    d('Country', wez(w, iKraj));
+    d('ZIP, location', wez(w, iMiasto));
+    return czesci.length > 1 ? czesci.join(' ') : '';
+  }).filter(Boolean).join('\n');
+}
+
 function openKontaktyAgencjiModal(){
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay';
@@ -26194,8 +26254,15 @@ UNIDOS | info@unidos.com.pl" style="font-size:11.5px;font-family:monospace;">${e
         <span>Nadpisuj dane, które już są wpisane</span>
         <span class="note" style="margin:0;">— domyślnie uzupełniam tylko puste pola</span>
       </label>
-      <div class="modal-actions" style="justify-content:flex-start;margin-top:0;">
+      <div class="modal-actions" style="justify-content:flex-start;margin-top:0;gap:10px;flex-wrap:wrap;">
         <button class="secondary" data-action="kontakty-agencji-rozpoznaj">Rozpoznaj</button>
+        <label class="secondary" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px;"
+               title="Wczytaj wypełniony arkusz — treść trafi do pola wyżej, do sprawdzenia">
+          📄 Wczytaj plik (Excel / CSV)
+          <input type="file" id="kontakty-agencji-plik" accept=".xlsx,.xls,.csv,.txt" style="display:none;">
+        </label>
+        <button class="link-btn" data-action="kontakty-agencji-szablon"
+          title="Arkusz z nazwami agencji z bazy i pustymi kolumnami na kontakt — do wypełnienia i wczytania z powrotem">⤓ Pobierz szablon</button>
       </div>
 
       ${rozpoznane.length ? `
@@ -26256,6 +26323,36 @@ UNIDOS | info@unidos.com.pl" style="font-size:11.5px;font-family:monospace;">${e
     if(ta) ta.oninput = ()=>{ wklejka = ta.value; };
     const chk = overlay.querySelector('#kontakty-nadpisuj') as HTMLInputElement;
     if(chk) chk.onchange = ()=>{ nadpisuj = chk.checked; if(rozpoznane.length) draw(); };
+    overlay.querySelectorAll<HTMLElement>('[data-action="kontakty-agencji-szablon"]').forEach(b=>b.onclick=()=>{
+      try{ pobierzSzablonKontaktowAgencji(); }
+      catch(e){ console.error(e); alert('Nie udało się przygotować szablonu: ' + (e.message||e)); }
+    });
+    const plik = overlay.querySelector('#kontakty-agencji-plik') as HTMLInputElement;
+    if(plik) plik.onchange = async ()=>{
+      const f = plik.files && plik.files[0];
+      if(!f) return;
+      try{
+        const buf = await new Promise<ArrayBuffer>((res, rej)=>{
+          const r = new FileReader();
+          r.onload = ()=> res(r.result as ArrayBuffer);
+          r.onerror = ()=> rej(new Error('Nie udało się odczytać pliku.'));
+          r.readAsArrayBuffer(f);
+        });
+        const wb = XLSX.read(buf, { type: 'array' });
+        const ws = wb.Sheets[wb.SheetNames[0]];
+        const wiersze = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', blankrows: false });
+        const tekst = arkuszKontaktowNaLinijki(wiersze as any[]);
+        if(!tekst){ alert('W tym arkuszu nie znalazłem ani jednej agencji z kontaktem.\n\nPotrzebna jest kolumna z nazwą agencji i co najmniej jedna z kontaktem.'); return; }
+        // Treść ląduje w polu, a nie od razu na liście — ten sam zwyczaj co przy zrzutach
+        // ekranu w zakładce Talent: najpierw patrzysz, co odczytałem, potem zapisujesz.
+        wklejka = tekst;
+        rozpoznane = parseKontaktyAgencji(tekst);
+        draw();
+      }catch(e){
+        console.error(e);
+        alert('Nie udało się wczytać pliku: ' + ((e && e.message) || e));
+      }finally{ plik.value = ''; }
+    };
     overlay.querySelectorAll<HTMLElement>('[data-action="kontakty-agencji-rozpoznaj"]').forEach(b=>b.onclick=()=>{
       wklejka = ta ? ta.value : wklejka;
       rozpoznane = parseKontaktyAgencji(wklejka);
@@ -31166,7 +31263,7 @@ const AKCJE_BEZ_KLIENTA = new Set([
   'delete-rocznik','scal-zawodnikow','save-opis','manage-transfer-history','save-transfer-history',
   'add-club','edit-club','save-club','delete-club','merge-duplicates','merge-go','pokaz-duplikaty',
   'add-agency','edit-agency','save-agency','delete-agency','delete-selected-agencies','unlink-agency',
-  'kontakty-agencji','kontakty-agencji-rozpoznaj','kontakty-agencji-zapisz',
+  'kontakty-agencji','kontakty-agencji-rozpoznaj','kontakty-agencji-zapisz','kontakty-agencji-szablon',
   'add-agent','edit-agent','save-agent','delete-agent','toggle-agent','agency-migrate',
   'add-setting','del-setting','remove-sponsor','save-tm-url','save-quick-stats',
   // 2. Aktualizacja danych
