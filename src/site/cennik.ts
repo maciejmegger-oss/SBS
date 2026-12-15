@@ -1,5 +1,14 @@
 // CENNIK PAKIETÓW — jedno miejsce, w którym zmienia się ceny.
 //
+// UWAGA: STAWKI PAKIETÓW NIE SĄ JUŻ POKAZYWANE NA STRONIE (od 15.12.2026). Zdjęliśmy je, żeby
+// móc składać klubom oferty współpracy — publiczna kwota zamyka rozmowę, zanim się zacznie.
+// Zostają tutaj, bo są PUNKTEM WYJŚCIA DO OFERTY: od nich zaczyna się liczenie, co klub
+// dostanie i za ile. Gdyby cennik miał wrócić na stronę, przywraca się go w
+// src/site/ceny-na-stronie.ts — nie odtwarza stawek od zera.
+//
+// Na stronie widać dziś wyłącznie ceny ANALIZY INDYWIDUALNEJ (sekcja niżej, USLUGI) — to
+// usługa dla zawodnika, jednorazowa i o stałej cenie, a nie przedmiot negocjacji z klubem.
+//
 // TU I TYLKO TU. Kwoty nie są wpisane w index.html ani rozrzucone po widokach — strona prosi
 // o nie ten plik. Zmiana ceny to poprawienie jednej liczby poniżej; reszta (trzy okresy, dwie
 // waluty, trzy języki, przeliczenie na miesiąc) policzy się sama.

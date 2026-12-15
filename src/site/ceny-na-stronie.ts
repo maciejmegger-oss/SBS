@@ -1,60 +1,29 @@
-// CENY NA KARTACH PAKIETÓW — rysowanie i przełącznik okresu.
+// CENY ANALIZY INDYWIDUALNEJ NA STRONIE.
 //
-// Same kwoty siedzą w src/site/cennik.ts; tutaj jest wyłącznie to, co dotyczy strony:
-// przycisk wyboru okresu i wstawianie wyliczonych cen do kart.
+// CO SIĘ TU ZMIENIŁO (15.12.2026) i dlaczego: strona przestała pokazywać kwoty PAKIETÓW.
+// Zgłoszenie brzmiało: „usuń ze strony cennik, tak, żebyśmy mogli składać oferty współpracy
+// klubom w Polsce". Publiczna kwota przy pakiecie zamyka rozmowę, zanim się zacznie — klub
+// widzi liczbę i albo odpada, albo oczekuje dokładnie jej, a współpraca z Ekstraklasą wygląda
+// inaczej niż z trzecioligowcem. Teraz karty pakietów stoją bez kwot, a cenę ustala się
+// w rozmowie.
 //
-// DLACZEGO CENY RYSUJE JAVASCRIPT, A NIE STOJĄ WPROST W index.html
-// Kwot jest dwadzieścia jeden (siedem pakietów × trzy okresy), a w dwóch walutach czterdzieści
-// dwie. Wpisane ręcznie w stronę rozjechałyby się przy pierwszej podwyżce — ktoś poprawiłby
-// sezon, a zapomniał o kwartale, i klient zobaczyłby dwie różne prawdy. Tak jest jedno miejsce
-// do zmiany i zero okazji do pomyłki.
+// ZNIKNĄŁ TEŻ PRZEŁĄCZNIK OKRESU (kwartał / półrocze / sezon). Bez kwot nie miał czego
+// przełączać — zostałby rządek przycisków, które nic nie robią.
+//
+// Same stawki NIE zostały skasowane: siedzą dalej w src/site/cennik.ts i są punktem wyjścia
+// do oferty. Gdyby cennik miał kiedyś wrócić na stronę, wraca się tu, a nie odtwarza stawki
+// od zera.
+//
+// Zostaje ANALIZA INDYWIDUALNA — to drugi, osobny rynek: nie klub kupujący bazę, tylko
+// zawodnik albo rodzic kupujący ocenę jednego chłopaka. Tam kwota przy karcie jest na miejscu,
+// bo to usługa jednorazowa o stałej cenie, a nie przedmiot negocjacji.
 
-import { OKRESY, policzCene, nazwaOkresu, cenaUslugi, type Okres } from './cennik';
+import { cenaUslugi } from './cennik';
 
-const KLUCZ = 'sbs-okres-cennika';
-// Wybór odtwarzamy JUŻ PRZY WCZYTANIU pliku, a nie osobnym uruchomieniem. Ceny rysuje
-// przełącznik języka, który startuje pierwszy — gdyby okres wczytywał się później, przy
-// wejściu mignęłaby cena sezonowa, choć poprzednio oglądało się kwartalne.
-let okres: Okres = zapamietanyOkres();
-
-function zapamietanyOkres(): Okres {
-  try {
-    const z = localStorage.getItem(KLUCZ);
-    if (z === 'polrocze' || z === 'kwartal' || z === 'sezon') return z;
-  } catch (e) { /* tryb prywatny */ }
-  return 'sezon';
-}
-
-// Wstawienie kwot do kart. Wołane przy starcie, przy zmianie okresu i przy zmianie języka —
-// bo język decyduje o walucie.
-export function odswiezCennik(jezyk: string): void {
-  document.querySelectorAll<HTMLElement>('[data-pakiet-cena]').forEach((el) => {
-    const cena = policzCene(el.dataset.pakietCena || '', okres, jezyk);
-    // Pakiet bez ceny w cenniku zostaje po prostu bez kwoty — lepsza karta bez ceny
-    // niż karta z napisem „undefined".
-    if (!cena) { el.innerHTML = ''; return; }
-    el.innerHTML = `<span class="pak-kwota-glowna">${cena.glowna}</span>`
-      + `<span class="pak-kwota-mies">${cena.miesiecznie}</span>`;
-  });
-
-  // ANALIZA INDYWIDUALNA. Te kwoty NIE przechodzą przez przełącznik okresu — to usługa
-  // jednorazowa, nie abonament — ale waluta zależy od języka tak samo jak w pakietach,
-  // dlatego rysują się tutaj, a nie osobnym mechanizmem.
+// Wstawienie kwot do kart analizy. Wołane przez przełącznik języka, bo język rozstrzyga
+// o walucie: polski czyta ceny w złotych, pozostałe w euro.
+export function odswiezCenyAnaliz(jezyk: string): void {
   document.querySelectorAll<HTMLElement>('[data-usluga]').forEach((el) => {
     el.textContent = cenaUslugi(el.dataset.usluga || '', jezyk);
-  });
-
-  const host = document.querySelector('.okresy');
-  if (!host) return;
-  host.innerHTML = OKRESY.map((o) =>
-    `<button type="button" data-okres="${o}" aria-pressed="${o === okres ? 'true' : 'false'}">`
-    + `${nazwaOkresu(o, jezyk)}</button>`
-  ).join('');
-  host.querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
-    b.addEventListener('click', () => {
-      okres = b.dataset.okres as Okres;
-      try { localStorage.setItem(KLUCZ, okres); } catch (e) { /* tryb prywatny */ }
-      odswiezCennik(jezyk);
-    });
   });
 }

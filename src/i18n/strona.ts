@@ -291,13 +291,19 @@ export const STRONA: Record<string, Przeklad> = {
   'pak-wstega': { en: 'Widest access', de: 'Breitester Zugang' },
   'pakiet-btn': { en: 'Request access', de: 'Zugang anfragen' },
   'pakiet-btn-premium': { en: 'Request Premium access', de: 'Premium-Zugang anfragen' },
-  'pak-cena': {
-    en: 'Prices exclude VAT and cover one account. Each additional account in the organisation — 40% of the package price. '
-      + 'Packages add up, and access is opened by the administrator after reviewing your request. '
-      + 'On renewal we keep your existing price.',
-    de: 'Preise zzgl. MwSt. und für ein Konto. Jedes weitere Konto in der Organisation — 40% des Paketpreises. '
-      + 'Pakete summieren sich, und den Zugang öffnet der Administrator nach Prüfung der Anfrage. '
-      + 'Bei der Verlängerung behalten Sie Ihren bisherigen Preis.',
+  // Kwot pakietów strona już nie pokazuje — warunki ustalamy z każdym klubem osobno.
+  // Przypis musi więc mówić, CO ZROBIĆ, żeby ofertę dostać; sama informacja „ceny na zapytanie"
+  // zostawiłaby czytającego bez następnego kroku.
+  'pak-oferta': {
+    en: 'We agree terms individually — working with a top-flight club looks different from '
+      + 'working with a third-division side or an academy. Tell us which competitions you need '
+      + 'and how many people at the club the access is for, and we will prepare an offer. '
+      + 'Packages add up, and access is opened by the administrator after reviewing your request.',
+    de: 'Die Konditionen vereinbaren wir individuell — die Zusammenarbeit mit einem Erstligisten '
+      + 'sieht anders aus als mit einem Drittligisten oder einer Akademie. Schreiben Sie uns, '
+      + 'welche Wettbewerbe Sie brauchen und für wie viele Personen im Verein der Zugang gelten '
+      + 'soll, und wir erstellen ein Angebot. Pakete summieren sich, und den Zugang öffnet der '
+      + 'Administrator nach Prüfung der Anfrage.',
   },
   'pakiet-wybrany': { en: 'Selected package:', de: 'Gewähltes Paket:' },
 
