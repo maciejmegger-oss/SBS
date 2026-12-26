@@ -50,7 +50,8 @@ export default async function handler(req, res) {
         // ręcznie. Statystyki zawodników liczymy właśnie z protokołów, więc po każdej kolejce
         // przez kilka dni WSZYSTKIE kluby grupy wyglądają na zaległe o dokładnie jedną kolejkę.
         // Bez tej liczby nie da się odróżnić „nie zebrałeś" od „źródło jeszcze nie podało".
-        const spotkania = parseSchedule(html).filter((m) => m.rozegrany);
+        const terminarz = parseSchedule(html);
+        const spotkania = terminarz.filter((m) => m.rozegrany);
         const wgKolejek = new Map();
         spotkania.forEach((m) => {
           const k = Number(m.round) || 0;
@@ -74,6 +75,10 @@ export default async function handler(req, res) {
           kolejek: Math.max(0, ...wiersze.map((w) => Number(w.mecze) || 0)),
           kolejekZProtokolami: zProtokolami,
           wiersze,
+          // MECZE, KTÓRYCH JESZCZE NIE BYŁO — tylko CLJ. Kluby mają tam po trzy kategorie o tych samych
+          // nazwach, więc mecz U-19 zapisany w U-17 poznaje się po tym, że U-17 zagra go dopiero wiosną.
+          ...(/^CLJ/.test(poziom) ? { doRozegrania: terminarz.filter((m) => !m.rozegrany && m.date)
+            .map((m) => ({ u: m.homeTeam, g: m.awayTeam, d: m.date })) } : {}),
         });
       } catch (e) {
         bledy.push({ poziom, adres: adresy[i], powod: String((e && e.message) || e) });

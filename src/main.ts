@@ -3039,7 +3039,7 @@ async function pobierzTabeleLig(zakresWszystko){
   przypisane.slice().sort((a,b)=> a.ile - b.ile).forEach(({ grupa, tabela: t, ile })=>{
     tabeleLig[grupa] = { pobrano: dane.pobrano, zrodlo: t.nazwaZrodla, adres: t.adres,
       kolejek: t.kolejek, kolejekZProtokolami: t.kolejekZProtokolami,
-      wiersze: t.wiersze, rozpoznanych: ile };
+      wiersze: t.wiersze, rozpoznanych: ile, ...(t.doRozegrania ? { doRozegrania: t.doRozegrania } : {}) };
   });
   await saveTabeleLig();
   return { przypisanych: przypisane.length, nieprzypisane, pobranych: (dane.tabele || []).length, bledy: dane.bledy || [] };
@@ -5080,6 +5080,7 @@ function odswiezIndeksy(){
   DB.klubyWgId = new Map((DB.clubs || []).map(c=>[c.id, c]));
   meczeKlubu.pamiec = null;
   meczeKlubu.wgKlubu = null;
+  przyszleMeczeCLJ.pamiec = null;
   zawodnicyKlubu.indeks = null;
   playerObs.indeks = null;
   raportyGracza.indeks = null;
@@ -8009,6 +8010,7 @@ function viewClubs(){
       czekaNaZrodlo ? `Ostatnie ${czekaNaZrodlo === 1 ? 'spotkanie czeka' : czekaNaZrodlo + ' spotkania czekają'} na protokół — 90minut wystawia wynik od razu, a składy i minuty dopisuje ręcznie kilka dni później. Nic tu nie przeoczyłeś.` : '',
       brakujeRozpisanych ? `Rozpisanych mecz po meczu: ${d.rozpisanych || 0} — reszta to sumy sezonowe z 90minut, bez składów i minut.` : '',
       d.pozaGrupa ? `Pominięte spotkania z rywalami spoza tej grupy: ${d.pozaGrupa} — to mecze innej kategorii albo poprzedniego klubu zawodnika.` : '',
+      d.przyszle ? `Pominięte spotkania, które ta grupa rozegra dopiero później: ${d.przyszle} — to mecze innej kategorii. Listę pokazuje „🧹 Mecze z innej kategorii".` : '',
       d.zawyzone && /^CLJ /.test(c.league||'') ? `Mamy o ${d.zawyzone} więcej niż pokazuje tabela — tabela jest nieaktualna, kliknij „⭳ Tabele z 90minut".` : d.zawyzone ? `W kartotekach jest o ${d.zawyzone} więcej — 90minut sumuje zawodnikowi WSZYSTKIE rozgrywki, więc doliczają się mecze Pucharu Polski i sparingi. To nie jest błąd; w tabeli ligowej liczy się ${d.rozegrane}.` : '',
       // KTÓRE SPOTKANIA MAMY — wypisane z nazwy. „6/5" mówiło tylko, że czegoś brakuje; żeby
       // dowiedzieć się CZEGO, trzeba było otwierać kartoteki zawodnik po zawodniku. Z tą listą
@@ -8265,6 +8267,7 @@ function viewClubs(){
       <button class="gold" data-action="pozycje-ze-skladow-tm"
         title="Czyta całe składy z Transfermarktu i nadpisuje pozycje precyzyjnymi: lewy/prawy obrońca, lewe/prawe skrzydło, środkowy napastnik">⚑ Precyzyjne pozycje: Ekstraklasa – II liga</button>
       <button class="secondary" data-action="pobierz-tabele" title="Pobiera z 90minut tabele Ekstraklasy, I, II i III ligi — układ, punkty i liczbę rozegranych kolejek">⭳ Tabele z 90minut</button>
+      ${/^CLJ /.test(clubBrowse.group||'') && !czyKlient() ? '<button class="secondary" data-action="obce-mecze" title="Pokazuje mecze U-15, U-17 albo U-19 zapisane w złej kategorii. Nic nie znika, dopóki nie potwierdzisz.">🧹 Mecze z innej kategorii</button>' : ''}
       <button class="secondary" data-action="merge-duplicates" title="Znajdź kluby wpisane dwa razy pod różnymi nazwami i połącz je w jeden">🧹 Scal duplikaty</button>
       ${list.some(c=>!clubCrest(c.id)) ? `<button class="secondary" data-action="herby-z-pierwszych" title="Skopiuj herby z kartotek seniorskich tych samych klubów">🛡️ Herby z pierwszych drużyn (${list.filter(c=>!clubCrest(c.id)).length})</button>` : ''}
       ${(()=>{ const ile = herbowDoPrzeniesienia(); return ile ? `<button class="secondary" data-action="herby-do-plikow" title="Przenosi herby z bazy do plików. Przeglądarka zapamięta je na rok, więc przestaną się pobierać przy każdym wejściu — to największa pojedyncza pozycja w limicie transferu.">📦 Herby do plików (${ile})</button>` : ''; })()}
@@ -16179,6 +16182,55 @@ function brakujaceKolejkiPoWklejce(kluby){
   });
   return braki.sort((a,b)=> b.brakuje - a.brakuje);
 }
+// MECZE GRUPY CLJ, KTÓRYCH JESZCZE NIE BYŁO: "id gospodarza>id gościa" -> data z terminarza 90minut.
+//
+// Ten sam klub gra w U-15, U-17 i U-19 pod jedną nazwą, a protokół U-19 zapisany kiedyś w U-17 ma
+// rywala, z którym U-17 też gra. Rozstrzyga terminarz: spotkanie wyznaczone na wiosnę nie mogło się
+// odbyć w tej kategorii. Gdy któregoś klubu tabeli nie umiemy przypisać, nie orzekamy nic (null).
+function przyszleMeczeCLJ(liga){
+  const tab = tabeleLig[liga];
+  if(!tab || !Array.isArray(tab.doRozegrania) || !Array.isArray(tab.wiersze)) return null;
+  if(!przyszleMeczeCLJ.pamiec) przyszleMeczeCLJ.pamiec = new Map();
+  if(przyszleMeczeCLJ.pamiec.has(liga)) return przyszleMeczeCLJ.pamiec.get(liga);
+  const wgNazwy = new Map();
+  let pewne = true;
+  DB.clubs.filter(c=>c.league === liga).forEach(c=>{
+    const w = wierszZTabeli(c);
+    if(!w) return;
+    if(wgNazwy.has(w.nazwa)) pewne = false;
+    wgNazwy.set(w.nazwa, c.id);
+  });
+  let wynik = null;
+  if(pewne && tab.wiersze.every(w=> wgNazwy.has(w.nazwa))){
+    const dzis = dzisiaj();
+    wynik = new Map();
+    tab.doRozegrania.forEach(m=>{
+      const u = wgNazwy.get(m.u), g = wgNazwy.get(m.g);
+      if(u && g && String(m.d) > dzis) wynik.set(u + '>' + g, String(m.d));
+    });
+  }
+  przyszleMeczeCLJ.pamiec.set(liga, wynik);
+  return wynik;
+}
+przyszleMeczeCLJ.pamiec = null;
+// Dla klubu CLJ zwraca funkcję (rywal, czy u siebie) -> { id rywala w tej grupie albo '', data, jeśli
+// ten mecz dopiero będzie }. Poza CLJ i przy ledwo założonej grupie zwraca null: nie ma czym orzekać.
+function meczeGrupyCLJ(klub){
+  const liga = String((klub && klub.league) || '');
+  if(!/^CLJ /.test(liga)) return null;
+  const rywale = DB.clubs.filter(c=> c.league === liga && c.id !== klub.id);
+  if(rywale.length < 5) return null;
+  const przyszle = przyszleMeczeCLJ(liga);
+  const idRywala = new Map();
+  return (nazwa, dom)=>{
+    if(!idRywala.has(nazwa)){
+      const c = klubZListy(rywale, nazwa);
+      idRywala.set(nazwa, c ? c.id : '');
+    }
+    const id = idRywala.get(nazwa);
+    return { id, data: (id && przyszle && przyszle.get(dom ? klub.id + '>' + id : id + '>' + klub.id)) || '' };
+  };
+}
 function policzMeczeKlubu(clubId, zawodnicy){
   const klub = (DB.klubyWgId ? DB.klubyWgId.get(clubId) : DB.clubs.find(c=>c.id === clubId));
   const sezonKlubu = String((klub && klub.season) || '').trim();
@@ -16208,18 +16260,10 @@ function policzMeczeKlubu(clubId, zawodnicy){
   // Karty juniorów niosą też mecze innej kategorii tego samego klubu. Doliczone dawały „16/16 +5",
   // a przycięcie do liczby z tabeli zamieniało to w komplet i UKRYWAŁO prawdziwy brak kolejki.
   // Rywal spoza grupy nie jest kolejką tej ligi, a ten sam rywal zapisany dwiema nazwami to jeden.
-  const rywaleGrupy = /^CLJ /.test(ligaKlubu)
-    ? DB.clubs.filter(c=> c.league === ligaKlubu && c.id !== clubId) : [];
-  const tylkoGrupa = rywaleGrupy.length >= 5;
+  const meczGrupy = meczeGrupyCLJ(klub);
+  const tylkoGrupa = !!meczGrupy;
   const pozaGrupa = new Set();
-  const idRywala = new Map();
-  const rywalWGrupie = (nazwa)=>{
-    if(!idRywala.has(nazwa)){
-      const c = klubZListy(rywaleGrupy, nazwa);
-      idRywala.set(nazwa, c ? c.id : '');
-    }
-    return idRywala.get(nazwa);
-  };
+  const przyszle = new Set();      // spotkania, które ta grupa rozegra dopiero później
   const spotkania = new Map();     // "rywal|D" -> wynik (albo '')
   const nazwyRywali = new Map();   // "rywal|D" -> czytelna nazwa rywala do pokazania w podpowiedzi
   nasi.forEach(p=>{
@@ -16240,10 +16284,11 @@ function policzMeczeKlubu(clubId, zawodnicy){
       const rdzenRywala = rozbijNazweKlubu(String(x.rywal||'')).rdzen;
       if(!rdzenRywala.length) return;
       let k = odciskKlubu(String(x.rywal||'')) + '|' + (x.dom ? 'D' : 'W');
-      if(tylkoGrupa){
-        const id = rywalWGrupie(String(x.rywal||''));
-        if(!id){ pozaGrupa.add(k); return; }
-        k = id + '|' + (x.dom ? 'D' : 'W');
+      if(meczGrupy){
+        const m = meczGrupy(String(x.rywal||''), !!x.dom);
+        if(!m.id){ pozaGrupa.add(k); return; }
+        k = m.id + '|' + (x.dom ? 'D' : 'W');
+        if(m.data){ przyszle.add(k); return; }
       }
       if(!spotkania.has(k) || !spotkania.get(k)) spotkania.set(k, String(x.wynik||''));
       // Nazwa rywala w wersji czytelnej — klucz jest odciskiem i nie nadaje się do pokazania.
@@ -16276,7 +16321,7 @@ function policzMeczeKlubu(clubId, zawodnicy){
   const zTabeli = wiersz && Number.isFinite(Number(wiersz.mecze)) ? Number(wiersz.mecze) : null;
   // W CLJ jedyną drogą są protokoły, a one zawsze zostawiają przebieg — suma z kartoteki nic nie
   // dodaje, za to niesie mecze innych kategorii. Zostaje tylko tam, gdzie przebiegu nie ma wcale.
-  const mamy = tylkoGrupa && (spotkania.size || pozaGrupa.size) ? spotkania.size : Math.max(spotkania.size, zSum);
+  const mamy = tylkoGrupa && (spotkania.size || pozaGrupa.size || przyszle.size) ? spotkania.size : Math.max(spotkania.size, zSum);
   // PUNKTY BIERZEMY Z TABELI, GDY JĄ MAMY.
   //
   // Nasze liczyły się z wyników zapisanych przy meczach, a tych mamy tylko część — Korona Kielce
@@ -16294,6 +16339,7 @@ function policzMeczeKlubu(clubId, zawodnicy){
     zawyzone: zTabeli != null && mamy > zTabeli ? mamy - zTabeli : 0,
     rozpisanych: spotkania.size,
     pozaGrupa: pozaGrupa.size,
+    przyszle: przyszle.size,
     rywale: [...nazwyRywali.values()].sort((a,b)=>a.localeCompare(b,'pl')),
     zTabeli: zTabeli != null,
     // DO ILU KOLEJEK DA SIĘ W OGÓLE ZEBRAĆ. 90minut wystawia wynik zaraz po meczu, a protokół
@@ -16303,6 +16349,171 @@ function policzMeczeKlubu(clubId, zawodnicy){
     osiagalne: osiagalneKolejki(klub),
     punkty: punktyOficjalne != null ? punktyOficjalne : punkty,
   };
+}
+
+// MECZE ZAPISANE W TEJ GRUPIE CLJ, KTÓRE DO NIEJ NIE NALEŻĄ — do pokazania, zanim cokolwiek zniknie.
+//
+// Usunąć wolno wyłącznie wpis, którego WIERNA KOPIA jest na karcie tego samego zawodnika we właściwej
+// drużynie: ten sam mecz ŁNP, ten sam rywal i strona boiska, to samo nazwisko i tyle samo minut.
+// Reszta („zostaja") to jedyny ślad po meczu — zawodnik ze scaloną kartą, transfer albo kategoria,
+// której protokołów jeszcze nie zebrano. Tych nie dotykamy; licznik kolejek i tak je pomija.
+function obceMeczeCLJ(liga){
+  const klubWgId = new Map(DB.clubs.map(c=>[c.id, c]));
+  const reguly = new Map();
+  const regula = (klub)=>{
+    if(!reguly.has(klub.id)) reguly.set(klub.id, meczeGrupyCLJ(klub));
+    return reguly.get(klub.id);
+  };
+  const nazwisko = (p)=> importNorm((p.firstName||'') + (p.lastName||''));
+  const klucz = (p, x)=> [x.mecz, odciskKlubu(x.rywal), x.dom ? 'D' : 'W', nazwisko(p), Number(x.minuty)||0].join('#');
+  const kopie = new Map(), podejrzane = [];
+  DB.players.forEach(p=>{
+    const klub: any = klubWgId.get(p.clubId);
+    if(!klub || !(p.przebieg||[]).length) return;
+    const sprawdz = regula(klub);
+    if(!sprawdz) return;
+    const sezon = String(p.przebiegSezon||'').trim();
+    if(sezon && klub.season && sezon !== String(klub.season).trim()) return;
+    p.przebieg.forEach(x=>{
+      if(!rozbijNazweKlubu(String(x.rywal||'')).rdzen.length) return;
+      const m = sprawdz(String(x.rywal||''), !!x.dom);
+      const obcy = !m.id || !!m.data;
+      if(!obcy){
+        if(/^lnp#/.test(String(x.mecz||''))) kopie.set(klucz(p, x), klub);
+      } else if(klub.league === liga) podejrzane.push({ p, x, klub, data: m.data });
+    });
+  });
+  const mecze = new Map();
+  podejrzane.forEach(({ p, x, klub, data })=>{
+    const k = [klub.id, x.mecz, odciskKlubu(x.rywal), x.dom ? 'D' : 'W'].join('#');
+    if(!mecze.has(k)) mecze.set(k, { klucz: k, klub, mecz: String(x.mecz||''), rywal: String(x.rywal||''), dom: !!x.dom,
+      data, wlasciwa: '', doUsuniecia: [], zostaja: [] });
+    const m = mecze.get(k), kopia = kopie.get(klucz(p, x));
+    if(kopia){ m.wlasciwa = kopia.league; m.doUsuniecia.push({ p, x }); }
+    else m.zostaja.push({ p, x });
+  });
+  return [...mecze.values()].sort((a,b)=> String(a.klub.name).localeCompare(String(b.klub.name),'pl') || a.rywal.localeCompare(b.rywal,'pl'));
+}
+// Zdejmuje jeden mecz z kartoteki i odejmuje go z sum. Znika też znacznik „już rozliczone", bo inaczej
+// prawdziwy mecz z tym rywalem, rozegrany wiosną, zostałby odrzucony jako powtórka.
+function zdejmijMeczZKarty(p, wpis){
+  const byly = (p.przebieg||[]).filter(x=>x.minuty > 0).length;
+  const zostaje = (p.przebieg||[]).filter(x=>x !== wpis);
+  const tenSam = (x)=> odciskKlubu(x.rywal) === odciskKlubu(wpis.rywal) && !!x.dom === !!wpis.dom;
+  const koncowka = '|' + odciskKlubu(wpis.rywal) + '|' + (wpis.dom ? 'D' : 'W');
+  const wlasnyZostaje = zostaje.some(tenSam), protokolZostaje = zostaje.some(x=>x.mecz === wpis.mecz);
+  p.rozliczoneMecze = (p.rozliczoneMecze||[]).filter(k=>
+    !(k === wpis.mecz && !protokolZostaje) && !(!wlasnyZostaje && kluczBezSsa(k).endsWith(koncowka)));
+  p.przebieg = zostaje;
+  if(!(wpis.minuty > 0) || p.statsSource !== 'protokół ŁNP') return;
+  const suma = (pole)=> zostaje.reduce((s,x)=> s + (Number(x[pole])||0), 0);
+  // Suma nigdy nie spada poniżej tego, co widać w przebiegu: kartoteki scalone mają ją niższą.
+  const odejmij = (pole, ile, minimum)=>{ if(p[pole] != null && p[pole] !== '') p[pole] = Math.max(minimum, (Number(p[pole])||0) - ile); };
+  odejmij('matches', 1, byly - 1);
+  odejmij('minutes', Number(wpis.minuty)||0, suma('minuty'));
+  odejmij('goals', Number(wpis.gole)||0, suma('gole'));
+  odejmij('yellowCards', Number(wpis.zolte)||0, suma('zolte'));
+  odejmij('redCards', Number(wpis.czerwone)||0, suma('czerwone'));
+  p.statsUpdatedAt = dzisiaj();
+}
+function openObceMeczeModal(liga){
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  let etap = 'pobiera', komunikat = '', mecze = [], przed = [];
+  const wybrane = new Set();
+  const kto = (p)=> `${p.lastName || ''} ${p.firstName || ''}`.trim();
+  const lista = (w)=> w.map(({p, x})=> `${kto(p)} (${x.minuty > 0 ? x.minuty + '′' : 'ławka'})`).join(', ');
+  const POLA = ['przebieg','rozliczoneMecze','matches','minutes','goals','yellowCards','redCards','statsUpdatedAt'];
+  const zdjecie = (p)=> ({ p, pola: Object.fromEntries(POLA.map(k=>[k, p[k]])) });
+  const przywroc = (z)=> z.forEach(({p, pola})=> POLA.forEach(k=>{ if(pola[k] === undefined) delete p[k]; else p[k] = pola[k]; }));
+  const wczytaj = ()=>{
+    odswiezIndeksy();
+    mecze = obceMeczeCLJ(liga);
+    wybrane.clear();
+    mecze.forEach(m=>{ if(m.doUsuniecia.length) wybrane.add(m.klucz); });
+  };
+  function rysuj(){
+    const pewne = mecze.filter(m=>m.doUsuniecia.length), inne = mecze.filter(m=>!m.doUsuniecia.length);
+    const wpisow = pewne.filter(m=>wybrane.has(m.klucz)).reduce((s,m)=> s + m.doUsuniecia.length, 0);
+    const id = (m)=> (m.mecz.match(/^lnp#([0-9a-f-]{20,})$/i) || [])[1];
+    const opis = (m)=> `<strong>${esc(m.klub.name)}</strong> – ${esc(m.rywal)} (${m.dom ? 'u siebie' : 'na wyjeździe'})
+      ${id(m) ? ` <a href="https://www.laczynaspilka.pl/rozgrywki/mecz/${esc(id(m))}" target="_blank" rel="noopener">protokół ŁNP ↗</a>` : ''}
+      <div class="note">${m.data ? `W tej grupie ten mecz odbędzie się dopiero ${esc(m.data)}.` : 'Ten rywal nie gra w tej grupie.'}${m.wlasciwa ? ` Właściwe miejsce: ${esc(m.wlasciwa)}.` : ''}</div>`;
+    overlay.innerHTML = `<div class="modal" style="max-width:760px;" role="dialog" aria-modal="true" aria-labelledby="obce-tytul">
+      <h3 id="obce-tytul">Mecze z innej kategorii: ${esc(liga)}</h3>
+      ${komunikat ? `<p role="status"><strong>${esc(komunikat)}</strong></p>` : ''}
+      ${etap === 'pobiera' ? '<p role="status">Pobieram terminarz z 90minut…</p>' : ''}
+      ${etap === 'zapisuje' ? '<p role="status">Zapisuję…</p>' : ''}
+      ${etap === 'lista' && !mecze.length ? '<p>Nie ma tu żadnego meczu z innej kategorii.</p>' : ''}
+      ${etap === 'lista' && pewne.length ? `<p>Te mecze są zapisane podwójnie: tutaj i na karcie tego samego zawodnika we właściwej drużynie.
+          Usunięcie zdejmuje tylko kopię z tej grupy. Odznacz mecz, który ma zostać.</p>
+        ${pewne.map(m=>`<div class="obs-item"><label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer;">
+          <input type="checkbox" data-obcy="${esc(m.klucz)}" ${wybrane.has(m.klucz) ? 'checked' : ''} style="width:auto;margin-top:3px;"><span>${opis(m)}</span></label>
+          <details><summary>Zawodnicy: ${m.doUsuniecia.length}</summary><div class="note">${esc(lista(m.doUsuniecia))}</div></details>
+          ${m.zostaja.length ? `<div class="note">Bez zmian zostają, bo nie mają kopii: ${esc(lista(m.zostaja))}</div>` : ''}</div>`).join('')}` : ''}
+      ${etap === 'lista' && inne.length ? `<details ${pewne.length ? '' : 'open'} style="margin-top:12px;"><summary><strong>Nie do usunięcia: ${inne.length}</strong></summary>
+        <p class="note">Nie widzę kopii tych meczów we właściwej drużynie, więc ich nie ruszam. Licznik kolejek i tak je pomija.
+          Jeśli brakuje protokołów tamtej kategorii, zbierz je i otwórz to okno ponownie.</p>
+        ${inne.map(m=>`<div class="obs-item">${opis(m)}<div class="note">${esc(lista(m.zostaja))}</div></div>`).join('')}</details>` : ''}
+      <div class="modal-actions">
+        ${przed.length && etap === 'lista' ? '<button class="secondary" data-obce="cofnij">Cofnij usunięcie</button>' : ''}
+        <button class="secondary" data-obce="zamknij" ${etap === 'zapisuje' ? 'disabled' : ''}>Zamknij</button>
+        ${etap === 'lista' && pewne.length ? `<button class="gold" data-obce="usun" ${wpisow ? '' : 'disabled'}>Usuń zaznaczone (wpisy: ${wpisow})</button>` : ''}
+      </div></div>`;
+    const klik = (co, fn)=>{ const b = overlay.querySelector<HTMLButtonElement>(`[data-obce="${co}"]`); if(b) b.onclick = fn; };
+    overlay.querySelectorAll<HTMLInputElement>('[data-obcy]').forEach(b=> b.onchange = ()=>{
+      if(b.checked) wybrane.add(b.dataset.obcy); else wybrane.delete(b.dataset.obcy);
+      rysuj();
+    });
+    klik('zamknij', ()=>{ overlay.remove(); render(); });
+    klik('usun', ()=>{ void usun(); });
+    klik('cofnij', ()=>{ void cofnij(); });
+  }
+  async function usun(){
+    const wpisy = mecze.filter(m=>wybrane.has(m.klucz)).flatMap(m=>m.doUsuniecia);
+    const zawodnicy = [...new Set(wpisy.map(w=>w.p))];
+    if(!zawodnicy.length || etap !== 'lista') return;
+    // Plik z pełnymi kartami sprzed zmiany. Pole nie nazywa się „players", żeby wczytywanie kopii
+    // całej bazy nie przyjęło go za komplet i nie zastąpiło nim wszystkich zawodników.
+    const url = URL.createObjectURL(new Blob([JSON.stringify({ _opis: 'Karty zawodników przed usunięciem meczów z innej kategorii', liga,
+      _data: new Date().toISOString(), zawodnicyPrzedZmiana: zawodnicy })], {type:'application/json'}));
+    const a = document.createElement('a');
+    a.href = url; a.download = `sbs_mecze_przed_usunieciem_${dzisiaj()}.json`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url), 2000);
+    etap = 'zapisuje'; komunikat = ''; rysuj();
+    const kopia = zawodnicy.map(zdjecie);
+    wpisy.forEach(({p, x})=> zdejmijMeczZKarty(p, x));
+    const ok = await savePlayersSome(zawodnicy);
+    if(ok) przed = [...kopia, ...przed]; else przywroc(kopia);
+    wczytaj(); etap = 'lista';
+    komunikat = ok ? `Gotowe. Usunięte wpisy: ${wpisy.length}, zmienione karty zawodników: ${zawodnicy.length}. Karty sprzed zmiany są w pobranym pliku.`
+      : 'Nie udało się zapisać, nic nie usunięto.' + powodNieudanegoZapisu();
+    rysuj();
+  }
+  async function cofnij(){
+    if(etap !== 'lista') return;
+    etap = 'zapisuje'; komunikat = ''; rysuj();
+    const karty = [...new Set(przed.map(z=>z.p))], teraz = karty.map(zdjecie);
+    przywroc(przed);
+    const ok = await savePlayersSome(karty);
+    if(ok) przed = []; else przywroc(teraz);
+    wczytaj(); etap = 'lista';
+    komunikat = ok ? 'Cofnięto. Mecze wróciły na karty.' : 'Nie udało się cofnąć.' + powodNieudanegoZapisu();
+    rysuj();
+  }
+  document.body.appendChild(overlay);
+  rysuj();
+  void (async()=>{
+    // Terminarz musi być dzisiejszy: mecz rozegrany po jego pobraniu wyglądałby na przyszły.
+    const tab = tabeleLig[liga];
+    if(/^CLJ U1[79]/.test(liga) && (!tab || !tab.doRozegrania || Date.now() - Date.parse(tab.pobrano || '') > 12 * 36e5)){
+      try{ await pobierzTabeleLig(true); }catch(e){ komunikat = 'Nie udało się pobrać terminarza: ' + String((e && (e as Error).message) || e); }
+    }
+    wczytaj();
+    if(!przyszleMeczeCLJ(liga)) komunikat = (komunikat ? komunikat + ' ' : '') + 'Bez terminarza tej grupy pokazuję tylko mecze z rywalami spoza niej.';
+    etap = 'lista'; rysuj();
+  })();
 }
 
 // HERBY DRUŻYN MŁODZIEŻOWYCH BIERZEMY OD PIERWSZEJ DRUŻYNY.
@@ -21548,6 +21759,7 @@ function attachHandlers(){
       });
     });
   }
+  main.querySelectorAll('[data-action="obce-mecze"]').forEach(b=>b.onclick=()=> openObceMeczeModal(clubBrowse.group));
   main.querySelectorAll('[data-action="pobierz-tabele"]').forEach(b=>b.onclick=async()=>{
     const napis = b.textContent;
     (b as HTMLButtonElement).disabled = true; b.textContent = 'Pobieram…';

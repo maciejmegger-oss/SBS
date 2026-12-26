@@ -36,7 +36,7 @@ const kod = [
   wytnij('raportyGracza', /function raportyGracza\(playerId\)\{[\s\S]*?\n\}/),
   wytnij('odswiezIndeksy', /function odswiezIndeksy\(\)\{[\s\S]*?\n\}/),
   wytnij('meczeKlubu', /function meczeKlubu\(clubId\)\{[\s\S]*?\n\}/),
-  wytnij('policzMeczeKlubu', /function policzMeczeKlubu\(clubId, zawodnicy\)\{[\s\S]*?\n\}/),
+  wytnij('policzMeczeKlubu', /function przyszleMeczeCLJ[\s\S]*?\nfunction policzMeczeKlubu\(clubId, zawodnicy\)\{[\s\S]*?\n\}/),
 ].join('\n');
 
 // Baza wielkości prawdziwej: 600 klubów, 16 650 zawodników, po kilka meczów w przebiegu.

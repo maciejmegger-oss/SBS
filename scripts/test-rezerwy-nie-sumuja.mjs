@@ -22,7 +22,7 @@ const wytnij = (nazwa, wzor) => {
 
 const kod = [
   wytnij("wTychRozgrywkach", /function wTychRozgrywkach\(liga, wskazanie\)\{[\s\S]*?\n\}/),
-  wytnij("policzMeczeKlubu", /function policzMeczeKlubu\(clubId, zawodnicy\)\{[\s\S]*?\n\}/),
+  wytnij("policzMeczeKlubu", /function przyszleMeczeCLJ[\s\S]*?\nfunction policzMeczeKlubu\(clubId, zawodnicy\)\{[\s\S]*?\n\}/),
 ].join("\n");
 
 const KLUBY = [

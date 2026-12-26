@@ -26,7 +26,7 @@ const kod = [
   wytnij(/const tenSamCzlon = [\s\S]*?\n\};/), wytnij(/const kluczBezSsa = .*;/), wytnij(/const odciskKlubu = .*;/), wytnij(/const bezKategorii = .*;/),
   wytnij(/const POZIOMY_LNP: [\s\S]*?\n\];/),
   ...["rozbijNazweKlubu", "klubyToSamo", "klubZListy", "wTychRozgrywkach", "poziomGrupy", "dopasujKlubDoNazwy",
-    "przetworzProtokolLnp", "wierszZTabeli", "osiagalneKolejki", "policzMeczeKlubu"].map(funkcja),
+    "przetworzProtokolLnp", "wierszZTabeli", "osiagalneKolejki", "przyszleMeczeCLJ", "meczeGrupyCLJ", "policzMeczeKlubu"].map(funkcja),
 ].join("\n");
 const js = transformSync(kod, { loader: "ts" }).code;
 
