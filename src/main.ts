@@ -8008,7 +8008,8 @@ function viewClubs(){
       `Wgranych do SBS: ${d.wgrane}${braki > 0 ? ` — brakuje ${braki}` : ''}.`,
       czekaNaZrodlo ? `Ostatnie ${czekaNaZrodlo === 1 ? 'spotkanie czeka' : czekaNaZrodlo + ' spotkania czekają'} na protokół — 90minut wystawia wynik od razu, a składy i minuty dopisuje ręcznie kilka dni później. Nic tu nie przeoczyłeś.` : '',
       brakujeRozpisanych ? `Rozpisanych mecz po meczu: ${d.rozpisanych || 0} — reszta to sumy sezonowe z 90minut, bez składów i minut.` : '',
-      d.zawyzone ? `W kartotekach jest o ${d.zawyzone} więcej — 90minut sumuje zawodnikowi WSZYSTKIE rozgrywki, więc doliczają się mecze Pucharu Polski i sparingi. To nie jest błąd; w tabeli ligowej liczy się ${d.rozegrane}.` : '',
+      d.pozaGrupa ? `Pominięte spotkania z rywalami spoza tej grupy: ${d.pozaGrupa} — to mecze innej kategorii albo poprzedniego klubu zawodnika.` : '',
+      d.zawyzone && /^CLJ /.test(c.league||'') ? `Mamy o ${d.zawyzone} więcej niż pokazuje tabela — tabela jest nieaktualna, kliknij „⭳ Tabele z 90minut".` : d.zawyzone ? `W kartotekach jest o ${d.zawyzone} więcej — 90minut sumuje zawodnikowi WSZYSTKIE rozgrywki, więc doliczają się mecze Pucharu Polski i sparingi. To nie jest błąd; w tabeli ligowej liczy się ${d.rozegrane}.` : '',
       // KTÓRE SPOTKANIA MAMY — wypisane z nazwy. „6/5" mówiło tylko, że czegoś brakuje; żeby
       // dowiedzieć się CZEGO, trzeba było otwierać kartoteki zawodnik po zawodniku. Z tą listą
       // porównanie z terminarzem na ŁNP zajmuje chwilę: brakujący rywal rzuca się w oczy sam.
@@ -8025,7 +8026,7 @@ function viewClubs(){
         // NIE WYKRZYKNIK. Nadmiar nie jest usterką: 90minut sumuje zawodnikowi wszystkie
         // rozgrywki, więc klub grający w Pucharze Polski ZAWSZE będzie miał w kartotekach więcej
         // meczów niż w tabeli ligowej. Czerwony znak kazał to zgłaszać jako błąd, którego nie ma.
-        + (d.zawyzone ? ` <span class="meta" style="font-size:11px;" title="Poza ligą doliczone ${d.zawyzone} — puchar i sparingi, które 90minut sumuje razem z ligą">+${d.zawyzone}</span>` : '');
+        + (d.zawyzone ? ` <span class="meta" style="font-size:11px;" title="${/^CLJ /.test(c.league||'') ? `Mamy o ${d.zawyzone} więcej niż pobrana tabela — pobierz ją na nowo` : `Poza ligą doliczone ${d.zawyzone} — puchar i sparingi, które 90minut sumuje razem z ligą`}">+${d.zawyzone}</span>` : '');
     return `<tr style="cursor:pointer;" data-action="view-club" data-id="${c.id}">
       <td onclick="event.stopPropagation()">
         <label for="quick-crest-${c.id}" style="cursor:pointer;display:inline-flex;" title="Kliknij, aby wgrać/zmienić herb">${crestImg(clubCrest(c.id), null, c.name)}</label>
@@ -8080,10 +8081,16 @@ function viewClubs(){
       // zespołu, więc rezerwy nie mylą się z pierwszym składem. To ten sam odcisk, którym
       // meczeKlubu odsiewa powtórzone spotkania — obie drogi widzą klub tak samo.
       const nasze = new Map(list.map(c=>[odciskKlubu(c.name), dorobekKlubow.get(c.id) || {wgrane:0}]));
+      // Czego odcisk nie złączy („Jagiellonia Białystok U19", „Escola Varsovia"), łączy ta sama
+      // reguła, która daje klubowi miejsce i punkty. Bez tego klub miał miejsce w tabeli, a nagłówek
+      // twierdził, że jest „bez pary w SBS".
+      const wgWiersza = new Map();
+      list.forEach(c=>{ const w = wierszZTabeli(c); if(w && !wgWiersza.has(w)) wgWiersza.set(w, dorobekKlubow.get(c.id) || {wgrane:0}); });
+      const dorobekWiersza = (w)=> nasze.get(odciskKlubu(w.nazwa)) || wgWiersza.get(w);
       const nierozpoznane = [];
       const zalegle = [];
       oficjalna.wiersze.forEach(w=>{
-        const n = nasze.get(odciskKlubu(w.nazwa));
+        const n = dorobekWiersza(w);
         if(!n) nierozpoznane.push(w.nazwa);
         else if(n.wgrane < Number(w.mecze || 0)) zalegle.push(w.nazwa);
       });
@@ -8112,7 +8119,7 @@ function viewClubs(){
             <th style="text-align:center;">Z-R-P</th><th style="text-align:center;">Bramki</th>
             <th style="text-align:center;" title="Ile meczów tego klubu mamy w kartotekach SBS">u nas</th></tr></thead>
           <tbody>${oficjalna.wiersze.map(w=>{
-            const n = nasze.get(odciskKlubu(w.nazwa));
+            const n = dorobekWiersza(w);
             const mamy = n ? n.wgrane : null;
             const brak = mamy == null || mamy < Number(w.mecze || 0);
             return `<tr>
@@ -8174,8 +8181,15 @@ function viewClubs(){
       return d.wgrane < jegoDoWziecia;
     });
     const zTabeli = dorobki.some(d=>d.zTabeli);
+    // TABELA SIĘ STARZEJE, A TO ONA MÓWI, ILE KOLEJEK ROZEGRANO. Pobrana miesiąc temu ukrywa
+    // najnowsze kolejki: „16/16" wyglądało na komplet, gdy liga miała za sobą siedemnaście.
+    const pobrana = clubBrowse.group && tabeleLig[clubBrowse.group] ? Date.parse(tabeleLig[clubBrowse.group].pobrano || '') : NaN;
+    const dniTabeli = Number.isFinite(pobrana) ? Math.floor((Date.now() - pobrana) / 86400000) : 0;
+    const staraTabela = zTabeli && dniTabeli >= 7
+      ? `<span style="color:var(--clay-dark);font-weight:700;">Tabela sprzed ${dniTabeli} dni — mogły dojść nowe kolejki. Kliknij „⭳ Tabele z 90minut".</span> ` : '';
     return `<br><strong>Rozegranych kolejek: ${najwiecejMeczow}</strong>`
       + (zTabeli ? ' <span class="note">(z tabeli 90minut)</span>. ' : ' <span class="note">— oszacowane z kartotek; kliknij „⭳ Tabele z 90minut", żeby mieć pewną liczbę</span>. ')
+      + staraTabela
       // NAJWAŻNIEJSZE ZDANIE W TYM WIDOKU, gdy źródło jest w tyle: bez niego cała grupa świeci
       // na czerwono i wygląda, jakby zbieranie było niedokończone.
       + (najwiecejMeczow > doWziecia
@@ -8521,7 +8535,7 @@ function openProtokolMeczuModal(clubId, tekstZZewnatrz, zrodloLnp){
               <strong>${esc(s.nazwa)}</strong> — ${esc(s.blad)}
               ${doWyboru ? `<div style="margin-top:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
                 <span class="note" style="margin:0;">To ten klub u nas:</span>
-                <select data-przypisz="${esc(s.nazwa)}" data-poziom="${esc(s.poziom||'')}" style="font-size:12px;max-width:260px;">
+                <select data-przypisz="${esc(s.nazwa)}" data-poziom="${esc(s.poziom||'')}" data-poziom-rozliczenia="${esc(s.poziomRozliczenia||'')}" style="font-size:12px;max-width:260px;">
                   <option value="">— wybierz —</option>
                   ${s.mozeZalozyc ? `<option value="__nowy__">➕ Załóż klub „${esc(s.nazwa)}"${s.poziom?` w: ${esc(s.poziom)}`:''}</option>` : ''}
                   ${DB.clubs.slice().sort((a,b)=>a.name.localeCompare(b.name,'pl'))
@@ -8699,7 +8713,10 @@ function openProtokolMeczuModal(clubId, tekstZZewnatrz, zrodloLnp){
         klubId = nowy.id;
       }
       const klub = DB.clubs.find(c=>c.id === klubId);
-      DB.settings.aliasyKlubow = { ...(DB.settings.aliasyKlubow||{}), [importNorm(nazwaLnp)]: klubId };
+      // Z poziomem, gdy go znamy — patrz dopasujKlubDoNazwy.
+      const poziomWskazania = sel.getAttribute('data-poziom-rozliczenia') || '';
+      DB.settings.aliasyKlubow = { ...(DB.settings.aliasyKlubow||{}),
+        [importNorm(nazwaLnp) + (poziomWskazania ? '@' + poziomWskazania : '')]: klubId };
       void saveSettings();
       komunikat = `Zapamiętałem: „${nazwaLnp}" na Łączy nas piłka to ${klub ? klub.name : 'wybrany klub'}`
         + `${klub && klub.league ? ` (${klub.league})` : ''}. Rozpoznaję protokoły jeszcze raz.`;
@@ -9137,7 +9154,7 @@ function openProtokolMeczuModal(clubId, tekstZZewnatrz, zrodloLnp){
         const sezonKlubuTeraz = String((klub && klub.season) || '');
         const kluczWlasny = `${sezonKlubuTeraz}|${odciskKlubu(rywal)}|${uSiebie ? 'D' : 'W'}`;
         const rozliczone = p.rozliczoneMecze || [];
-        const juzRozliczony = rozliczone.includes(protokol.klucz) || rozliczone.includes(kluczWlasny)
+        const juzRozliczony = rozliczone.includes(protokol.klucz) || rozliczone.some(k=> kluczBezSsa(k) === kluczWlasny)
           // Wpisy sprzed kluczy (stare importy) rozpoznajemy po rywalu i stronie — ale tylko
           // wtedy, gdy pochodzą z TEGO sezonu.
           || (String(p.przebiegSezon || '') === sezonKlubuTeraz
@@ -9191,6 +9208,8 @@ function openProtokolMeczuModal(clubId, tekstZZewnatrz, zrodloLnp){
     // CZEGO NADAL BRAKUJE. Sama informacja „już rozliczone" wygląda jak błąd zapisu, a zwykle
     // znaczy, że wklejka nie objęła ostatnich kolejek (zgłoszenie 06.10.2026, IV liga dolnośląska).
     const klubyWklejki = [...new Set(wynik.flatMap(pr=> (pr.strony||[]).map(s=> s.klub).filter(Boolean)))];
+    // Liczniki są zapamiętane sprzed zapisu — bez odświeżenia pokazałyby jako brak to, co właśnie weszło.
+    odswiezIndeksy();
     const braki = brakujaceKolejkiPoWklejce(klubyWklejki);
     const oBrakach = braki.length
       ? ' Nadal brakuje kolejek: ' + braki.slice(0, 6).map(b=> `${b.nazwa} ${b.wgrane}/${b.rozegrane}`).join(', ')
@@ -9203,7 +9222,7 @@ function openProtokolMeczuModal(clubId, tekstZZewnatrz, zrodloLnp){
         + `${rocznikow?`; uzupełniłem ${rocznikow} roczników`:''}`
         + `${pozycji?`; ${pozycji} pozycji z profili ŁNP`:''}.`
         + (oPowtorkach ? ' ' + oPowtorkach + ' Nic się nie podwoiło.' : '')
-        + oPozycjach
+        + oPozycjach + oBrakach
       : `Nic nowego nie zapisałem — wszystkie ${meczow} ${meczow===1?'mecz z tej wklejki jest':'meczów z tej wklejki jest'} `
         + `już rozliczonych. ${oPowtorkach} Dorobek został nietknięty.`
       + oBrakach
@@ -16184,6 +16203,23 @@ function policzMeczeKlubu(clubId, zawodnicy){
     return !wTychRozgrywkach(ligaKlubu, zrodloweRozgrywki) && !wTychRozgrywkach(zrodloweRozgrywki, ligaKlubu)
       && zrodloweRozgrywki !== ligaKlubu;
   };
+  // W CLJ LICZYMY TYLKO SPOTKANIA Z RYWALAMI Z TEJ GRUPY (zgłoszenie 26.12.2026).
+  //
+  // Karty juniorów niosą też mecze innej kategorii tego samego klubu. Doliczone dawały „16/16 +5",
+  // a przycięcie do liczby z tabeli zamieniało to w komplet i UKRYWAŁO prawdziwy brak kolejki.
+  // Rywal spoza grupy nie jest kolejką tej ligi, a ten sam rywal zapisany dwiema nazwami to jeden.
+  const rywaleGrupy = /^CLJ /.test(ligaKlubu)
+    ? DB.clubs.filter(c=> c.league === ligaKlubu && c.id !== clubId) : [];
+  const tylkoGrupa = rywaleGrupy.length >= 5;
+  const pozaGrupa = new Set();
+  const idRywala = new Map();
+  const rywalWGrupie = (nazwa)=>{
+    if(!idRywala.has(nazwa)){
+      const c = rywaleGrupy.find(x=> importNorm(x.name) === importNorm(nazwa)) || rywaleGrupy.find(x=> klubyToSamo(x.name, nazwa));
+      idRywala.set(nazwa, c ? c.id : '');
+    }
+    return idRywala.get(nazwa);
+  };
   const spotkania = new Map();     // "rywal|D" -> wynik (albo '')
   const nazwyRywali = new Map();   // "rywal|D" -> czytelna nazwa rywala do pokazania w podpowiedzi
   nasi.forEach(p=>{
@@ -16203,7 +16239,12 @@ function policzMeczeKlubu(clubId, zawodnicy){
       // którymi posługuje się dopasowywanie klubów, więc obie ścieżki widzą rywala tak samo.
       const rdzenRywala = rozbijNazweKlubu(String(x.rywal||'')).rdzen;
       if(!rdzenRywala.length) return;
-      const k = odciskKlubu(String(x.rywal||'')) + '|' + (x.dom ? 'D' : 'W');
+      let k = odciskKlubu(String(x.rywal||'')) + '|' + (x.dom ? 'D' : 'W');
+      if(tylkoGrupa){
+        const id = rywalWGrupie(String(x.rywal||''));
+        if(!id){ pozaGrupa.add(k); return; }
+        k = id + '|' + (x.dom ? 'D' : 'W');
+      }
       if(!spotkania.has(k) || !spotkania.get(k)) spotkania.set(k, String(x.wynik||''));
       // Nazwa rywala w wersji czytelnej — klucz jest odciskiem i nie nadaje się do pokazania.
       // Bez tej listy „6/5" mówi tylko, że czegoś brakuje, ale nie których spotkań: żeby to
@@ -16233,7 +16274,9 @@ function policzMeczeKlubu(clubId, zawodnicy){
   // on ustawiał poprzeczkę całej Ekstraklasie.
   const wiersz = wierszZTabeli(klub);
   const zTabeli = wiersz && Number.isFinite(Number(wiersz.mecze)) ? Number(wiersz.mecze) : null;
-  const mamy = Math.max(spotkania.size, zSum);
+  // W CLJ jedyną drogą są protokoły, a one zawsze zostawiają przebieg — suma z kartoteki nic nie
+  // dodaje, za to niesie mecze innych kategorii. Zostaje tylko tam, gdzie przebiegu nie ma wcale.
+  const mamy = tylkoGrupa && (spotkania.size || pozaGrupa.size) ? spotkania.size : Math.max(spotkania.size, zSum);
   // PUNKTY BIERZEMY Z TABELI, GDY JĄ MAMY.
   //
   // Nasze liczyły się z wyników zapisanych przy meczach, a tych mamy tylko część — Korona Kielce
@@ -16250,6 +16293,7 @@ function policzMeczeKlubu(clubId, zawodnicy){
     wgrane: zTabeli != null ? Math.min(mamy, zTabeli) : mamy,
     zawyzone: zTabeli != null && mamy > zTabeli ? mamy - zTabeli : 0,
     rozpisanych: spotkania.size,
+    pozaGrupa: pozaGrupa.size,
     rywale: [...nazwyRywali.values()].sort((a,b)=>a.localeCompare(b,'pl')),
     zTabeli: zTabeli != null,
     // DO ILU KOLEJEK DA SIĘ W OGÓLE ZEBRAĆ. 90minut wystawia wynik zaraz po meczu, a protokół
@@ -23944,7 +23988,7 @@ const SKROTY_NAZWY = {
 // „RS Strasbourg" z komunikatu PZPN Transfermarkt ma „RC Strasbourg Alsace" — różnica jest
 // w samym skrócie, a miasto się zgadza. Dopisujemy TYLKO skróty, które nigdzie nie są całą nazwą
 // klubu: „PSV", „AIK", „GAIS" czy „Ajax" zostają nietknięte, bo to nazwy własne.
-const SZUM_NAZWY_KLUBU = /^(ks|mks|gks|lks|mlks|uks|kp|ts|rks|wks|zks|mkp|oks|sks|cks|mzks|ss|lzs|kks|pks|muks|mgks|tkkf|klub|sportowy|gminny|miejski|ludowy|akademia|ap|as|fc|kkp|of|w|z|o|oo|sp|sa|sv|sc|rc|rs|ac|acf|afc|cf|cd|ud|sd|sk|bk|if|ff|fk|fsv|tsv|vfb|vfl|kv|kaa|rsc|rfc|kfc|nk|hnk|ogc|rcd)$/;
+const SZUM_NAZWY_KLUBU = /^(ks|mks|gks|lks|mlks|uks|kp|ts|rks|wks|zks|mkp|oks|sks|cks|mzks|ss|lzs|kks|pks|muks|mgks|tkkf|klub|sportowy|gminny|miejski|ludowy|akademia|ap|as|fc|kkp|of|w|z|o|oo|sp|sa|ssa|sv|sc|rc|rs|ac|acf|afc|cf|cd|ud|sd|sk|bk|if|ff|fk|fsv|tsv|vfb|vfl|kv|kaa|rsc|rfc|kfc|nk|hnk|ogc|rcd)$/;
 const NUMER_ZESPOLU = { ii:'2', iii:'3', iv:'4', '2':'2', '3':'3', '4':'4' };
 
 // NAZWA Z TABELI ŁNP DO POSTACI NADAJĄCEJ SIĘ DO KARTOTEKI.
@@ -23993,7 +24037,7 @@ function rozbijNazweKlubu(nazwa){
   // na liście szumu, wchodziły do rdzenia jako pełnoprawne człony nazwy. Skutek: klub zapisany
   // z dopiskiem nigdy nie łączył się z tym samym klubem bez dopisku — a spółkami akcyjnymi jest
   // w Ekstraklasie i I lidze większość zespołów, także ich rezerwy.
-  const slowa = rozwinSkroty(nazwa).replace(/\bs\s*\.\s*a\s*\.?/gi, ' sa ')
+  const slowa = rozwinSkroty(nazwa).replace(/\bs\s*\.\s*s\s*\.\s*a\b\s*\.?/gi, ' ssa ').replace(/\bs\s*\.\s*a\s*\.?/gi, ' sa ')
     .replace(/\([^)]*\)/g,' ').replace(/[.,()]/g,' ').replace(/[-–—]/g,' ')
     .replace(/\bn\s*\/\s*/gi, 'nad ')
     .split(/\s+/).filter(Boolean);
@@ -24037,6 +24081,9 @@ const tenSamCzlon = (x, y)=>{
   return i >= 6;
 };
 
+// Klucze rozliczonych meczów zapisane, zanim „SSA" trafiło na listę skrótów, niosą je w odcisku
+// rywala. Bez zdjęcia go mecz z Jagiellonią policzyłby się przy ponownym wklejeniu drugi raz.
+const kluczBezSsa = (k)=> String(k||'').replace(/-ssa(?=[-|]|$)/, '');
 const odciskKlubu = (nazwa)=>{ const b = rozbijNazweKlubu(nazwa); return b.numer + '|' + b.rdzen.slice().sort().join('-'); };
 const wielkoscKartoteki = (klub)=> zawodnicyKlubu(klub.id).length;
 
@@ -24044,11 +24091,17 @@ function dopasujKlubDoNazwy(nazwa, podpowiedzGrupa, poziom){
   const n = importNorm(nazwa);
   // PRZYPISANIE WSKAZANE RĘKĄ MA PIERWSZEŃSTWO PRZED ZGADYWANIEM. Bez tego nazwy różniące się
   // wszystkim poza miastem („Pogoń Barlinek" ↔ „CRS Barlinek") nie połączą się nigdy.
-  const wskazany = (DB.settings.aliasyKlubow || {})[n];
-  if(wskazany){
-    const c = DB.clubs.find(x=>x.id === wskazany);
-    if(c) return c;
-  }
+  //
+  // WSKAZANIE OBOWIĄZUJE NA POZIOMIE, NA KTÓRYM PADŁO. „KORONA S.A. Kielce" nazywa się na ŁNP tak
+  // samo w CLJ U-15, U-17 i U-19 — jedno przypisanie bez poziomu wysyłało protokoły wszystkich
+  // trzech kategorii do tej samej drużyny. Najpierw szukamy więc wskazania dla tego poziomu,
+  // a starsze (zapisane bez poziomu) honorujemy tylko wtedy, gdy klub w tych rozgrywkach gra.
+  const aliasy = DB.settings.aliasyKlubow || {};
+  const naPoziomie = (c)=> !poziom || String(c.league||'').toLowerCase().startsWith(String(poziom).toLowerCase());
+  const wskazanyTu = poziom && DB.clubs.find(x=>x.id === aliasy[n + '@' + poziom]);
+  if(wskazanyTu) return wskazanyTu;
+  const wskazany = aliasy[n] && DB.clubs.find(x=>x.id === aliasy[n]);
+  if(wskazany && naPoziomie(wskazany)) return wskazany;
   const a = rozbijNazweKlubu(nazwa);
   // DOKŁADNA NAZWA NIE MOŻE OMIJAĆ POZIOMU ROZGRYWEK.
   //
@@ -24303,7 +24356,9 @@ function przetworzProtokolLnp(rawText, adresMeczu, grupaOkna){
   let podpowiedzGrupa = grupaOkna || '';
   if(!podpowiedzGrupa){
     for(const nazwa of druzyny){
-      const trafiony = DB.clubs.find(c=>importNorm(c.name)===importNorm(nazwa));
+      // Tylko w rozgrywkach, które podał protokół — ta sama nazwa bywa w kilku kategoriach naraz.
+      const trafiony = DB.clubs.find(c=>importNorm(c.name)===importNorm(nazwa)
+        && (!poziomZProtokolu || wTychRozgrywkach(c.league, poziomZProtokolu)));
       if(trafiony){ podpowiedzGrupa = trafiony.league; break; }
     }
   }
@@ -24328,9 +24383,17 @@ function przetworzProtokolLnp(rawText, adresMeczu, grupaOkna){
   // Kiedy więc protokół wskazuje CLJ, a Ty pracujesz w grupie CLJ, to grupa jest odpowiedzią —
   // to z niej zebrałeś te protokoły. W pozostałych rozgrywkach rozstrzyga protokół: dzięki temu
   // wklejka z Ekstraklasy trafia do Widzewa z Ekstraklasy nawet przy otwartej grupie juniorskiej.
-  const grupaToCLJ = /^CLJ/.test(poziomGrupy(podpowiedzGrupa) || '');
+  const grupaToCLJ = !!grupaOkna && /^CLJ/.test(poziomGrupy(grupaOkna) || '');
   const protokolToCLJ = /^CLJ/.test(poziomZProtokolu || '');
-  const poziomRozliczenia = (protokolToCLJ && grupaToCLJ)
+  //
+  // ALE GDY PROTOKÓŁ PODAJE ROCZNIK WPROST, TO ON ROZSTRZYGA (zgłoszenie 26.12.2026, CLJ U19).
+  //
+  // ŁNP pisze dziś „14 kolejka, CLJ U-19". Zakładka otwiera SBS bez wybranej grupy, więc grupę
+  // zgadywaliśmy z pierwszego klubu o tej samej nazwie — a „KORONA S.A. Kielce" nazywa się tak
+  // w kartotece CLJ U15. Protokół U-19 szedł wtedy w całości, dla OBU drużyn, do kategorii U-15.
+  // Tak samo resztka U-17 w buforze zakładki wpadała do otwartej grupy U-19.
+  const rocznikWprost = /(?:centralna\s+liga\s+junior\w*|\bclj\b)[^\n]{0,40}u\s*-?\s*1[4-9]\b/i.test(rawText);
+  const poziomRozliczenia = (protokolToCLJ && grupaToCLJ && !rocznikWprost)
     ? poziomGrupy(podpowiedzGrupa)
     : (poziomZProtokolu || poziomGrupy(podpowiedzGrupa));
 
@@ -24364,7 +24427,7 @@ function przetworzProtokolLnp(rawText, adresMeczu, grupaOkna){
         // POZIOMIE — i gdy rozpoznanie poziomu zawodziło, wychodziło zdanie zaprzeczające sobie:
         // „gra w CLJ U15 gr. A, a zbierasz do CLJ U15 gr. A". Prawdziwą przyczyną było „CLJ U19"
         // wyliczone z nazwy grupy, którego w tym zdaniu nie było widać.
-        strony.push({nazwa, dane, blad:
+        strony.push({nazwa, dane, poziomRozliczenia, blad:
           `„${bezPoziomu.name}" gra w rozgrywkach ${bezPoziomu.league}, a ten protokół rozliczam `
           + `na poziomie ${poziomRozliczenia}${podpowiedzGrupa ? ` (grupa: ${podpowiedzGrupa})` : ''}. `
           + 'Protokół jest z innych rozgrywek — najpewniej został w buforze zakładki. '
@@ -24399,7 +24462,7 @@ function przetworzProtokolLnp(rawText, adresMeczu, grupaOkna){
       // Klub, którego naprawdę nie ma, można założyć na miejscu — z nazwą DOKŁADNIE taką, jak
       // w protokole. Odsyłanie do zakładki Kluby kończyło się przepisywaniem nazwy z pamięci,
       // a wtedy pisownia rozjeżdżała się z ŁNP i następny protokół znowu jej nie rozpoznawał.
-      strony.push({nazwa, dane, mozeZalozyc: true, poziom: podpowiedzGrupa || poziomRozliczenia || '',
+      strony.push({nazwa, dane, poziomRozliczenia, mozeZalozyc: true, poziom: podpowiedzGrupa || poziomRozliczenia || '',
         blad: bliskie.length
         ? `nie ma takiego klubu w bazie — najbliżej: ${bliskie.join(', ')}`
         : 'nie ma takiego klubu w bazie'});
@@ -24420,7 +24483,7 @@ function przetworzProtokolLnp(rawText, adresMeczu, grupaOkna){
       const kluczWlasnyPodgladu = `${sezonTegoKlubu}|${odciskKlubu(rywalStrony)}|${uSiebieStrona ? 'D' : 'W'}`;
       const juzPoliczony = !!zawodnik && (
         (zawodnik.rozliczoneMecze||[]).includes(klucz)
-        || (zawodnik.rozliczoneMecze||[]).includes(kluczWlasnyPodgladu)
+        || (zawodnik.rozliczoneMecze||[]).some(k=> kluczBezSsa(k) === kluczWlasnyPodgladu)
         || (String(zawodnik.przebiegSezon || '') === sezonTegoKlubu
             && (zawodnik.przebieg||[]).some(x=> !x.mecz && importNorm(x.rywal||'') === importNorm(rywalStrony) && !!x.dom === uSiebieStrona))
       );
