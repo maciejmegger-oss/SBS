@@ -8235,8 +8235,8 @@ function viewClubs(){
         // wybraną grupę na ekranie. Potem jedno kliknięcie otwiera właściwą kolejkę i można na niej
         // uruchomić zakładkę zbierającą protokoły.
         ? `<button class="secondary" data-action="lnp-link-grupy" title="Przypisz do tej grupy adres jej rozgrywek na Łączy nas piłka">🔗 Link ŁNP dla grupy${
-            (DB.settings.lnpGrupy||{})[clubBrowse.group] ? ' ✔' : ''}</button>
-           ${(DB.settings.lnpGrupy||{})[clubBrowse.group]
+            adresGrupyLnp(clubBrowse.group) ? ' ✔' : ''}</button>
+           ${adresGrupyLnp(clubBrowse.group)
              ? `<button class="secondary" data-action="lnp-otworz-grupe" title="Otwiera kolejkę tej grupy na Łączy nas piłka">↗ Otwórz kolejkę w ŁNP</button>` : ''}`
         : ''}
       ${list.length
@@ -8414,6 +8414,8 @@ function grupaZAdresuLnp(zrodlo){
   const bez = (u)=>String(u||'').split('#')[0].replace(/\/+$/,'');
   const cel = bez(zrodlo);
   if(!cel) return '';
+  const znana = Object.keys(GRUPY_CLJ_LNP).find(g=> parametrAdresu(zrodlo, 'group') === GRUPY_CLJ_LNP[g].group);
+  if(znana) return znana;
   const mapa = (DB.settings as any).lnpGrupy || {};
   for(const liga of Object.keys(mapa)){ if(bez(mapa[liga]) === cel) return liga; }
   return '';
@@ -8629,7 +8631,7 @@ function openProtokolMeczuModal(clubId, tekstZZewnatrz, zrodloLnp){
       // przy pierwszym kliknięciu prosimy o niego raz i zapamiętujemy przy kliknięciu na stałe.
       // Dopiero gdy go nie ma, wracamy do kolejki całej grupy.
       const klubowy = klub ? ((DB.settings.lnpKluby||{})[klub.id] || '') : '';
-      const grupowy = (DB.settings.lnpGrupy||{})[grupa] || '';
+      const grupowy = adresGrupyLnp(grupa);
       const wlasny = klub && /laczynaspilka\.pl/i.test(String(klub.profileLnp||'')) ? klub.profileLnp : '';
       const adres = klubowy || wlasny;
       if(adres){ window.open(adres, '_blank', 'noopener'); return; }
@@ -9219,7 +9221,10 @@ function openProtokolMeczuModal(clubId, tekstZZewnatrz, zrodloLnp){
         + (braki.length > 6 ? ` i ${braki.length - 6} innych klubów` : '')
         + '. To znaczy, że ta wklejka nie objęła tych spotkań — otwórz w ŁNP brakującą kolejkę i zbierz ją zakładką.'
       : '';
-    komunikat = komunikatKadrOstatni + (dopisanych || nowych || rocznikow || pozycji
+    // Z KTÓREJ GRUPY były te protokoły. „Nic nowego" po zebraniu nie tej grupy wyglądało jak awaria zapisu.
+    const grupyWklejki = [...new Set(klubyWklejki.map(k=> k.league).filter(Boolean))];
+    const oGrupie = grupyWklejki.length ? `Protokoły z grupy: ${grupyWklejki.join(', ')}. ` : '';
+    komunikat = komunikatKadrOstatni + oGrupie + (dopisanych || nowych || rocznikow || pozycji
       ? `Zapisano ${meczow} ${meczow===1?'mecz':'meczów'}: ${dopisanych} wpisów dorobku`
         + `${nowych?`, w tym ${nowych} nowych zawodników w kartotece`:''}`
         + `${rocznikow?`; uzupełniłem ${rocznikow} roczników`:''}`
@@ -21166,7 +21171,7 @@ function attachHandlers(){
   main.querySelectorAll('[data-action="lnp-link-grupy"]').forEach(b=>b.onclick=async ()=>{
     const grupa = clubBrowse.group;
     if(!grupa) return;
-    const teraz = (DB.settings.lnpGrupy||{})[grupa] || '';
+    const teraz = adresGrupyLnp(grupa);
     // ADRESY NA ŁNP SIĘ PRZETERMINOWUJĄ. Trzymają identyfikatory grupy i klasy rozgrywkowej,
     // a te ŁNP wydaje na nowo — stary adres prowadzi wtedy na stronę „404 Ups! Piłka za boiskiem".
     // Dlatego podajemy tu dokładną drogę do zdobycia świeżego, zamiast samego „wklej adres".
@@ -24442,9 +24447,36 @@ function dopasujKlubDoNazwy(nazwa, podpowiedzGrupa, poziom){
 // Wcześniej każdy z trzech przycisków radził sobie inaczej: jeden nie robił NIC, drugi otwierał
 // ogólne „/rozgrywki" — a ta strona domyślnie pokazuje Ekstraklasę. Z zewnątrz wyglądało to jak
 // awaria: „wybieram dolnośląską, a otwiera mi Ekstraklasę".
+//
+// GRUPY CLJ MAJĄ ADRES WPISANY NA STAŁE — ZAPAMIĘTANY BYWAŁ CUDZY (zgłoszenie 26.12.2026).
+//
+// Adres zapamiętuje się przy zapisie protokołów, a te potrafiły trafić do złej kategorii. Grupa
+// dostawała wtedy adres strony INNEJ grupy i nic go już nie poprawiało: „Otwórz kolejkę" w gr. II
+// otwierałoby gr. I, zbieranie przechodziłoby bez błędu, a liczby w gr. II stały w miejscu.
+// Identyfikatory sprawdzone na żywej stronie; obowiązują w tym jednym sezonie ŁNP.
+const SEZON_CLJ_LNP = '3c77d143-8010-4073-9842-d6b63365ffce';
+const GRUPY_CLJ_LNP: any = {
+  'CLJ U19': { subLeague: 'bf74d613-4cc6-4115-ad03-fac139dee351', group: '3c2a68d9-e3b8-4b25-86b6-59196944c54d' },
+  'CLJ U17 gr. I': { subLeague: '8104ee44-740c-4f6c-8fc3-3bbcf2b3b0e7', group: 'fb1ec064-846b-476c-a212-47024ff2417b' },
+  'CLJ U17 gr. II': { subLeague: '8104ee44-740c-4f6c-8fc3-3bbcf2b3b0e7', group: '5e4bdd67-2354-43fb-b57f-e8a51d00c3be' },
+};
+function parametrAdresu(adres, nazwa){
+  try{ return new URL(String(adres||'')).searchParams.get(nazwa) || ''; }catch(e){ return ''; }
+}
+// Adres kolejki grupy. Zapisany wygrywa, chyba że w tym sezonie wskazuje inną grupę CLJ niż ta.
+function adresGrupyLnp(grupa){
+  const zapisany = String((DB.settings.lnpGrupy||{})[grupa] || '');
+  const znana = GRUPY_CLJ_LNP[grupa];
+  if(!znana) return zapisany;
+  const sezon = parametrAdresu(zapisany, 'season');
+  if(zapisany && ((sezon && sezon !== SEZON_CLJ_LNP) || parametrAdresu(zapisany, 'group') === znana.group)) return zapisany;
+  return 'https://www.laczynaspilka.pl/rozgrywki?season=' + SEZON_CLJ_LNP
+    + '&leagueGroup=03155843-5705-436a-83e0-7715843fa860&leagueId=337bb869-0b42-484f-8eca-0c8842a13ec9'
+    + '&subLeague=' + znana.subLeague + '&enumType=LeagueAndPlay&group=' + znana.group + '&isAdvanceMode=false&genderType=Male';
+}
 function otworzKolejkeGrupy(grupa){
   if(!grupa){ alert('Najpierw wybierz grupę.'); return; }
-  const zapisany = (DB.settings.lnpGrupy||{})[grupa];
+  const zapisany = adresGrupyLnp(grupa);
   if(zapisany){ window.open(zapisany, '_blank', 'noopener'); return; }
 
   const wpisany = prompt(
@@ -24473,6 +24505,8 @@ function zapamietajAdresGrupy(zrodlo, protokoly){
   if(/\/mecz\//i.test(zrodlo)) return [];
   const grupy = new Set();
   (protokoly||[]).forEach(prot=>(prot.strony||[]).forEach(s=>{ if(s.klub && s.klub.league) grupy.add(s.klub.league); }));
+  // Jedna strona ŁNP to jedna grupa. Gdy protokoły rozeszły się po kilku, nie wiadomo, czyj to adres.
+  if(grupy.size !== 1) return [];
   const nowe = [];
   const mapa = { ...(DB.settings.lnpGrupy||{}) };
   grupy.forEach(g=>{ if(!mapa[g]){ mapa[g] = zrodlo; nowe.push(g); } });
