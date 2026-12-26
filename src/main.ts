@@ -8856,7 +8856,7 @@ function openProtokolMeczuModal(clubId, tekstZZewnatrz, zrodloLnp){
       for(let i = 0; i < nowe.length; i += 4){
         komunikat = `Pobieram zebrane grupy: ${i} z ${nowe.length}…`; rysuj();
         await Promise.all(nowe.slice(i, i + 4).map(async p=>{
-          try{ const d = await zeSkrzynki(p.grupa ? '?grupa=' + p.grupa : ''); p.tresc = d.tresc; p.kiedy = d.kiedy; }
+          try{ const d = await zeSkrzynki('?grupa=' + (p.grupa || 'bez')); p.tresc = d.tresc; p.kiedy = d.kiedy; }
           catch(e){ p.stan = 'blad'; p.opis = 'Nie udało się pobrać: ' + String((e as Error).message || e); }
         }));
       }

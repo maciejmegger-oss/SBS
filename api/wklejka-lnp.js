@@ -20,6 +20,7 @@
 //   POST ?grupa=<id>  {tresc, zrodlo}   wkłada paczkę
 //   GET  ?lista=1                       spis paczek bez treści: [{grupa, kiedy, zrodlo, znakow}]
 //   GET  ?grupa=<id>                    jedna paczka z treścią
+//   GET  ?grupa=bez                     paczka włożona bez grupy (sprzed 26.12.2026)
 //   GET                                 najnowsza paczka (tak pyta karta SBS sprzed tej zmiany)
 //
 // DOSTĘP
@@ -62,7 +63,9 @@ async function spis() {
     const d = await paczka(grupa).catch(() => null);
     return d && { grupa, kiedy: d.kiedy, zrodlo: d.zrodlo || "", znakow: String(d.tresc || "").length };
   }));
-  return lista.filter(Boolean).sort((a, b) => String(b.kiedy).localeCompare(String(a.kiedy)));
+  // Paczka bez grupy traci sens, gdy ta sama grupa przyszła później już pod swoim identyfikatorem.
+  const zastapiona = (x) => !x.grupa && lista.some((y) => y && y.grupa && y.grupa === grupaZAdresu(x.zrodlo) && y.kiedy > x.kiedy);
+  return lista.filter((x) => x && !zastapiona(x)).sort((a, b) => String(b.kiedy).localeCompare(String(a.kiedy)));
 }
 
 export default async function handler(req, res) {
@@ -79,7 +82,8 @@ export default async function handler(req, res) {
   }
 
   const podana = String((req.query && req.query.grupa) || "").toLowerCase();
-  if (podana && !ID_GRUPY.test(podana)) {
+  const bezGrupy = req.method === "GET" && podana === "bez";
+  if (podana && !bezGrupy && !ID_GRUPY.test(podana)) {
     return res.status(400).json({ error: "Grupa to identyfikator z adresu ŁNP (parametr „group”), a nie nazwa." });
   }
 
@@ -108,7 +112,7 @@ export default async function handler(req, res) {
     try {
       if (req.query && req.query.lista) return res.status(200).json({ paczki: await spis() });
       const najnowsza = podana ? null : (await spis())[0];
-      const grupa = podana || (najnowsza ? najnowsza.grupa : "");
+      const grupa = bezGrupy ? "" : podana || (najnowsza ? najnowsza.grupa : "");
       const d = podana || najnowsza ? await paczka(grupa) : null;
       if (!d) return res.status(404).json({ error: "Nic tu jeszcze nie ma — najpierw zbierz kolejkę zakładką na ŁNP." });
       return res.status(200).json({ tresc: d.tresc, kiedy: d.kiedy, zrodlo: d.zrodlo, grupa });
