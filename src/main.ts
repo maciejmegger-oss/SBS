@@ -12,7 +12,7 @@ import { plikFlagi } from "./data/flagi";
 // 141 składowych) i przypisanie elementów do profili pozycyjnych.
 import { OBSZARY_PROFILU, LEGENDA_OCENY, DRABINA_NOTOWANIA } from "./data/profil-kompetencji";
 import { prognozaZawodnika, poziomBezGrupy } from "./prognoza";
-import { ocenPotencjal, poziomSeniorski, KLASY, OKNA_SZCZYTU, WIEK_OD, MIN_MINUT_SEZONU, MIN_MINUT_DAWNIEJ } from "./potencjal";
+import { ocenPotencjal, poziomSeniorski, GRUPY_WIEKU, MECZE_SENIORSKIE, KOLEJKI_FORMY, MINUTY_PELNEGO_WYSTEPU, KLASY, OKNA_SZCZYTU, WIEK_OD, MIN_MINUT_SEZONU, MIN_MINUT_DAWNIEJ } from "./potencjal";
 import { dopasujRoczniki, polaczKluby } from "./roczniki";
 import { PROFILE_POZYCJI, profilDlaNumeru, profilPoKodzie } from "./data/profil-pozycje";
 import { parsujSklad, podzielNaDruzyny } from "./domain/sklad";
@@ -5856,6 +5856,7 @@ function stopkaListy(p, co){
 let zakladkaZawodnikow = '';            // '' = kartoteka, 'potencjal' = lista potencjału
 const POTENCJAL_FILTR_PUSTY = { szukaj:'', poziom:'', grupa:'', klasa:'', agent:'', raport:'' };
 let potencjalFiltr: any = { ...POTENCJAL_FILTR_PUSTY };
+let potencjalWiek = '';                 // '' = wszyscy, inaczej klucz z GRUPY_WIEKU
 let potencjalMetodaOtwarta = false;
 
 function zakladkiZawodnikowHtml(){
@@ -5872,11 +5873,29 @@ function minutySezonu(p){
 }
 const rokSezonu = (s)=> Number((String(s || '').match(/20\d{2}/) || [])[0]) || 0;
 
-function daneDoPotencjalu(p, liderzy){
+// Przebieg z bieżącego sezonu ułożony kolejkami. Protokoły z ŁNP nie niosą numeru kolejki, a bez niego
+// nie wiadomo, co było wcześniej — takich meczów nie używamy.
+function kolejkiZawodnika(p){
+  if(rokSezonu(p.przebiegSezon) !== rokSezonu(biezacySezonPilkarski())) return new Map();
+  const mapa = new Map();
+  (p.przebieg || []).forEach(m=>{
+    const nr = Number(m && m.kolejka);
+    if(nr > 0) mapa.set(nr, Math.max(mapa.get(nr) || 0, Number(m.minuty) || 0));
+  });
+  return mapa;
+}
+
+function daneDoPotencjalu(p, liderzy, kolejkiKlubow){
   // Archiwum sezonów zawiera też sezon bieżący — bez odcięcia te same minuty policzyłyby się dwa razy.
   const biezacy = rokSezonu(p.statsSeason) || rokSezonu(biezacySezonPilkarski());
   const a = playerAvg(p.id);
+  const moje = kolejkiZawodnika(p);
+  const rozegrane = (p.przebieg || []).filter(m=> m && Number(m.minuty) > 0).length;
   return {
+    // Bez ani jednego własnego wpisu nie wiemy, czy nie grał, czy tylko nie ma go w protokołach.
+    kolejki: moje.size ? [...(kolejkiKlubow.get(p.clubId) || [])].sort((x,y)=>x-y).map(nr=>moje.get(nr) || 0) : [],
+    mecze: p.matches == null || p.matches === '' ? rozegrane : Number(p.matches),
+    historiaPobrana: !!p.kariereUpdatedAt,
     wiek: wiekZawodnika(p), pozycja: pozycjaDoPorownan(p), liga: ligaZawodnika(p),
     minuty: minutySezonu(p), gole: p.goals == null || p.goals === '' ? null : Number(p.goals),
     minutyLideraKlubu: liderzy.get(p.clubId) || 0,
@@ -5888,9 +5907,13 @@ function daneDoPotencjalu(p, liderzy){
 
 function listaPotencjalu(){
   const kartoteka = czyKlient() ? DB.players.filter(maDostepDoZawodnika) : DB.players;
-  const liderzy = new Map();
+  const liderzy = new Map(), kolejkiKlubow = new Map();
   DB.players.forEach(p=>{
     if(!p.clubId) return;
+    kolejkiZawodnika(p).forEach((_,nr)=>{
+      if(!kolejkiKlubow.has(p.clubId)) kolejkiKlubow.set(p.clubId, new Set());
+      kolejkiKlubow.get(p.clubId).add(nr);
+    });
     const m = minutySezonu(p);
     if(m > (liderzy.get(p.clubId) || 0)) liderzy.set(p.clubId, m);
   });
@@ -5899,7 +5922,7 @@ function listaPotencjalu(){
   kartoteka.forEach(p=>{
     if(!poziomSeniorski(ligaZawodnika(p))) return;
     if(!rocznikZawodnika(p)){ if(minutySezonu(p) >= MIN_MINUT_SEZONU) bezRocznika++; return; }
-    const w = ocenPotencjal(daneDoPotencjalu(p, liderzy));
+    const w = ocenPotencjal(daneDoPotencjalu(p, liderzy, kolejkiKlubow));
     if(w) lista.push({ p, w });
   });
   const nazwisko = (x)=> `${x.p.lastName||''} ${x.p.firstName||''}`;
@@ -6061,7 +6084,9 @@ function openRocznikiModal(){
 }
 
 function viewPotencjal(){
-  const { lista: wszyscy, bezRocznika } = listaPotencjalu();
+  const { lista: calosc, bezRocznika } = listaPotencjalu();
+  const wszyscy = potencjalWiek ? calosc.filter(({w})=> w.grupaWieku === potencjalWiek) : calosc;
+  const wGrupie = (g)=> calosc.filter(({w})=> w.grupaWieku === g).length;
   const f = potencjalFiltr;
   const q = szukajNorm(f.szukaj);
   const lista = wszyscy.filter(({p,w})=>
@@ -6088,6 +6113,7 @@ function viewPotencjal(){
       <td><span class="club-name">${esc(clubName(p.clubId))}</span><span class="club-sub" style="display:block;">${esc(ligaZawodnika(p))}</span></td>
       <td style="text-align:right;">${minutySezonu(p)}${p.statsSeason ? `<span class="club-sub" style="display:block;">${esc(p.statsSeason)}</span>` : ''}</td>
       <td><strong class="potencjal-wynik">${w.wynik}</strong> <span class="badge ${klasaBadge[w.klasa]}">${esc(KLASY[w.klasa].nazwa)}</span>
+        ${w.prog ? `<span class="club-sub" style="display:block;margin-top:3px;">Mecze w seniorach: ${w.prog === 'brak danych' ? 'brak danych' : `${w.meczeSeniorskie}${w.prog === 'za mało meczów' ? ', za mało meczów' : ''}`}</span>` : ''}
         ${w.braki.length ? `<span class="club-sub" style="display:block;margin-top:3px;">Brakuje: ${esc(w.braki.join(', '))}</span>` : ''}</td>
       <td onclick="event.stopPropagation()" style="cursor:default;min-width:210px;"><details class="potencjal-skladniki"><summary>Skąd ten wynik</summary>
         ${w.skladniki.map(s=>`<div><strong>${esc(s.nazwa)}</strong> ${String(s.punkty).replace('.',',')}/${s.max}<span class="club-sub" style="display:block;">${esc(s.opis)}</span></div>`).join('')}
@@ -6100,6 +6126,9 @@ function viewPotencjal(){
   <h2 class="view-title">Potencjał</h2>
   <p class="view-sub">Młodzi zawodnicy, którzy już grają w seniorach, a do najlepszego wieku na swojej pozycji mają jeszcze czas. Od najwyższego wyniku.</p>
   ${zakladkiZawodnikowHtml()}
+  <div class="filters" style="margin-bottom:12px;">${
+    pill(`Wszyscy: ${calosc.length}`, !potencjalWiek, 'potencjal-wiek', {val:''})}${
+    Object.keys(GRUPY_WIEKU).map(g=> pill(`${GRUPY_WIEKU[g].nazwa}: ${wGrupie(g)}`, potencjalWiek === g, 'potencjal-wiek', {val:g})).join('')}</div>
   <div class="filters">
     <input id="potencjal-szukaj" placeholder="Szukaj zawodnika lub klubu..." aria-label="Szukaj zawodnika lub klubu" value="${esc(f.szukaj)}" style="min-width:230px;">
     ${wybor('poziom', 'Liga', ['Ekstraklasa','I liga','II liga','III liga','IV liga'].map(x=>[x,x]))}
@@ -6111,9 +6140,12 @@ function viewPotencjal(){
   </div>
   <details id="potencjal-metoda" class="card potencjal-metoda" ${potencjalMetodaOtwarta ? 'open' : ''}>
     <summary>Jak liczymy wynik</summary>
-    <p>Na listę wchodzi zawodnik od ${WIEK_OD} lat do początku szczytu na swojej pozycji, z Ekstraklasy, I, II, III lub IV ligi, który ma co najmniej ${MIN_MINUT_SEZONU} minut w tym sezonie albo ${MIN_MINUT_DAWNIEJ} w jednym z poprzednich.</p>
+    <p>Na listę wchodzi zawodnik od ${WIEK_OD} lat do początku szczytu na swojej pozycji (najmniej do ${GRUPY_WIEKU.doswiadczony.do}), z Ekstraklasy, I, II, III lub IV ligi, który ma co najmniej ${MIN_MINUT_SEZONU} minut w tym sezonie albo ${MIN_MINUT_DAWNIEJ} w jednym z poprzednich.</p>
     <p><strong>Najlepszy wiek na pozycji:</strong> ${OKNA_SZCZYTU.map(o=>`${esc(o.grupa.toLowerCase())} ${o.od}–${o.do}`).join(', ')}.</p>
-    <p><strong>Punkty (razem 100):</strong> wiek 20, poziom rozgrywek jak na wiek 20, regularność gry 20, doświadczenie seniorskie 15, ocena skautów 15, kierunek kariery 5, skuteczność na pozycji 5. Czego nie ma w kartotece, za to dajemy połowę punktów i piszemy, czego brakuje.</p>
+    <p><strong>17–20 lat (razem 100):</strong> poziom rozgrywek jak na wiek 30, przyrost minut 20, regularność gry 15, ocena skautów 15, wiek 10, doświadczenie seniorskie 5, skuteczność na pozycji 5.</p>
+    <p><strong>21–24 lata (razem 100):</strong> regularność gry 25, stabilna forma 20, poziom rozgrywek jak na wiek 15, doświadczenie seniorskie 15, ocena skautów 15, wiek 5, skuteczność na pozycji 5. Przy zawodniku widać też, czy ma ${MECZE_SENIORSKIE} meczów w seniorach. „Brak danych” znaczy, że nie pobrano jeszcze historii jego sezonów.</p>
+    <p><strong>Pozostali (razem 100):</strong> wiek 20, poziom rozgrywek jak na wiek 20, regularność gry 20, doświadczenie seniorskie 15, ocena skautów 15, kierunek kariery 5, skuteczność na pozycji 5.</p>
+    <p><strong>Przyrost minut</strong> to średnia minut na kolejkę w drugiej połowie rozegranych kolejek tego sezonu wobec pierwszej. <strong>Stabilna forma</strong> to udział ostatnich ${KOLEJKI_FORMY} kolejek, w których zagrał co najmniej ${MINUTY_PELNEGO_WYSTEPU} minut. Mówi, czy trener na niego stawia, a nie jak grał. Czego nie ma w kartotece, za to dajemy połowę punktów i piszemy, czego brakuje.</p>
     <p><strong>Skąd granice wieku:</strong> dziewięć kadr z sezonu 2026/27 (Arsenal, Como, Sporting, Porto, Benfica, Eintracht, Dortmund, Ajax, Feyenoord). Zawodnicy do 25 lat to 62% widocznych nazwisk i 67% wartości rynkowej. Najwcześniej drożeją skrzydłowi (średnio 22 lata, licząc wartością), potem pomocnicy i boczni obrońcy (24), stoperzy (25), napastnicy (26) i bramkarze (28).</p>
     <p>Od ${KLASY.A.od} punktów: ${KLASY.A.nazwa}. Od ${KLASY.B.od}: ${KLASY.B.nazwa}. Niżej: ${KLASY.C.nazwa}. Wagi są umowne. Wynik mówi, kogo obejrzeć najpierw, a nie ile zawodnik jest wart.</p>
   </details>
@@ -19687,6 +19719,7 @@ function attachHandlers(){
   main.querySelectorAll<HTMLSelectElement>('select[data-potencjal-filtr]').forEach(sel=>sel.onchange=()=>{
     potencjalFiltr[sel.dataset.potencjalFiltr] = sel.value; render();
   });
+  main.querySelectorAll<HTMLElement>('[data-action="potencjal-wiek"]').forEach(b=>b.onclick=()=>{ potencjalWiek = b.dataset.val || ''; render(); });
   main.querySelectorAll<HTMLElement>('[data-action="potencjal-wyczysc"]').forEach(b=>b.onclick=()=>{ potencjalFiltr = {...POTENCJAL_FILTR_PUSTY}; render(); });
   main.querySelectorAll<HTMLElement>('[data-action="roczniki-90minut"]').forEach(b=>b.onclick=()=>openRocznikiModal());
   const metodaPotencjalu = main.querySelector<HTMLDetailsElement>('#potencjal-metoda');

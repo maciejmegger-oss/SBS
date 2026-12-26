@@ -836,6 +836,8 @@ export const EN: Record<string, string> = {
   'Zawodnicy do wzięcia od Ekstraklasy do 3. ligi: bez klubu, na liście transferowej, do wypożyczenia albo z zapowiedzianym odejściem. Stan na': 'Players available from Ekstraklasa to the 3rd league: without a club, transfer-listed, available on loan or about to leave. As of',
 
   // ---- Potencjał ----
+  'Młody talent (17–20)': 'Young talent (17–20)',
+  'Młody z doświadczeniem (21–24)': 'Young with experience (21–24)',
   'Kartoteka': 'Database',
   'Młodzi zawodnicy, którzy już grają w seniorach, a do najlepszego wieku na swojej pozycji mają jeszcze czas. Od najwyższego wyniku.': 'Young players already playing senior football who still have time before the peak age for their position. Highest score first.',
   'Skąd ten wynik': 'Score breakdown',

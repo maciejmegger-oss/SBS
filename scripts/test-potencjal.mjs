@@ -24,7 +24,7 @@ const o = (n) => M.ocenPotencjal(z(n));
 
 console.log("\n1. Kto wchodzi na listę");
 sprawdz("19-latek z III ligi wchodzi", !!o());
-sprawdz("24-letni skrzydłowy odpada (szczyt od 23)", o({ wiek: 24 }) === null);
+sprawdz("24-letni skrzydłowy wchodzi (grupa 21-24), 25-letni odpada", !!o({ wiek: 24 }) && o({ wiek: 25 }) === null);
 sprawdz("25-letni stoper jeszcze wchodzi", !!o({ wiek: 25, pozycja: "Obrońca środkowy" }));
 sprawdz("27-letni bramkarz jeszcze wchodzi, 28-letni nie",
   !!o({ wiek: 27, pozycja: "Bramkarz" }) && o({ wiek: 28, pozycja: "Bramkarz" }) === null);
@@ -48,12 +48,29 @@ sprawdz("wyższa liga wyżej", w({ wiek: 21, liga: "I liga" }) > w({ wiek: 21, l
 sprawdz("więcej gry wyżej", w({ minuty: 1400 }) > w({ minuty: 500 }));
 sprawdz("brak raportu liczy się jak pół punktów, nie jak zero", o().skladniki.find((x) => x.nazwa === "Ocena skautów").punkty === 7.5);
 sprawdz("dobry raport podnosi, słaby obniża", w({ ocena: 5.2 }) > w() && w({ ocena: 3 }) < w());
-const kierunek = (rozgrywki) => o({ sezony: [{ rozgrywki, minuty: 1800 }] }).skladniki.find((x) => x.nazwa === "Kierunek kariery").punkty;
+const kierunek = (rozgrywki) => o({ wiek: 16, sezony: [{ rozgrywki, minuty: 1800 }] }).skladniki.find((x) => x.nazwa === "Kierunek kariery").punkty;
 sprawdz("awans 5, ten sam poziom 2,5, spadek 0", kierunek("IV liga") === 5 && kierunek("III liga, gr. I") === 2.5 && kierunek("II liga") === 0);
+
+console.log("\n3a. Grupy wiekowe");
+const sk = (n, nazwa) => o(n).skladniki.find((x) => x.nazwa === nazwa);
+sprawdz("16 poza grupą, 17 i 20 talent, 21 i 24 z doświadczeniem", [16, 17, 20, 21, 24].map(M.grupaWieku).join() === ",talent,talent,doswiadczony,doswiadczony");
+sprawdz("każdy zestaw wag daje 100", Object.values(M.WAGI_GRUP).every((x) => Object.values(x).reduce((a, b) => a + b, 0) === 100));
+const rosnie = [0, 0, 10, 20, 60, 70, 90, 90], spada = [...rosnie].reverse();
+sprawdz("przyrost minut: rośnie > stoi > spada", sk({ kolejki: rosnie }, "Przyrost minut").punkty > sk({ kolejki: Array(8).fill(45) }, "Przyrost minut").punkty
+  && sk({ kolejki: Array(8).fill(45) }, "Przyrost minut").punkty > sk({ kolejki: spada }, "Przyrost minut").punkty);
+sprawdz("kto gra wszystko, nie traci na braku przyrostu", sk({ kolejki: Array(8).fill(90) }, "Przyrost minut").punkty === 16);
+sprawdz("forma liczy ostatnie 10 kolejek", sk({ wiek: 22, kolejki: [...Array(8).fill(0), ...Array(10).fill(90)] }, "Stabilna forma").punkty === 20
+  && sk({ wiek: 22, kolejki: [...Array(8).fill(90), ...Array(10).fill(0)] }, "Stabilna forma").punkty === 0);
+sprawdz("pięć kolejek to brak danych i pół punktów", sk({ wiek: 22, kolejki: Array(5).fill(90) }, "Stabilna forma").punkty === 10 && o({ wiek: 22 }).braki.includes("przebieg meczów"));
+const prog = (n) => o({ wiek: 22, ...n }).prog, hist = (wystepy) => [{ rozgrywki: "III liga", minuty: 2000, wystepy }];
+sprawdz("próg: 50 spełniony, 49 za mało", prog({ mecze: 20, sezony: hist(30) }) === "spełniony" && prog({ mecze: 19, sezony: hist(30) }) === "za mało meczów");
+sprawdz("bez historii — brak danych, z pobraną pustą — za mało", prog({ mecze: 15 }) === "brak danych" && prog({ mecze: 15, historiaPobrana: true }) === "za mało meczów");
+sprawdz("próg nie dotyczy talentów", o({ mecze: 5 }).prog === "");
+sprawdz("mecze juniorskie się nie liczą", o({ wiek: 22, mecze: 10, sezony: [{ rozgrywki: "CLJ U19", minuty: 2000, wystepy: 60 }] }).meczeSeniorskie === 10);
 
 console.log("\n4. Braki i zakres");
 sprawdz("brak raportu i historii jest wypisany", o().braki.includes("raport skauta") && o().braki.includes("historia sezonów"));
-sprawdz("komplet danych — bez braków", o({ ocena: 5, sezony: [{ rozgrywki: "IV liga", minuty: 1800 }] }).braki.length === 0);
+sprawdz("komplet danych — bez braków", o({ ocena: 5, kolejki: Array(8).fill(80), sezony: [{ rozgrywki: "IV liga", minuty: 1800 }] }).braki.length === 0);
 sprawdz("zawsze jest 100 punktów do zdobycia, także przy brakach",
   o().skladniki.reduce((s, x) => s + x.max, 0) === 100
   && o({ ocena: 5, sezony: [{ rozgrywki: "IV liga", minuty: 1800 }] }).skladniki.reduce((s, x) => s + x.max, 0) === 100);

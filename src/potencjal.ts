@@ -54,6 +54,30 @@ export const MIN_MINUT_DAWNIEJ = 900;
 /** Do tylu lat przed szczytem zawodnik ma pełną wartość sprzedażową. */
 const LATA_PELNE = 4;
 
+// GRUPY WIEKOWE (Maciej, 26.12.2026): do 20 lat liczy się głównie poziom ligi jak na wiek i przyrost
+// minut, od 21 do 24 regularna gra i stabilna forma, a do tego 50 meczów w seniorach. Zawodnik ma
+// ZAWSZE jeden wynik, liczony wagami swojej grupy; poza grupami (16 lat, 25 i więcej) wagi wspólne.
+export type GrupaWieku = "talent" | "doswiadczony" | "";
+export const GRUPY_WIEKU: Record<"talent" | "doswiadczony", { nazwa: string; od: number; do: number }> = {
+  talent: { nazwa: "Młody talent (17–20)", od: 17, do: 20 },
+  doswiadczony: { nazwa: "Młody z doświadczeniem (21–24)", od: 21, do: 24 },
+};
+export const MECZE_SENIORSKIE = 50;
+type Wagi = { wiek: number; poziom: number; przyrost: number; regularnosc: number; forma: number;
+  doswiadczenie: number; kierunek: number; skutecznosc: number; ocena: number };
+export const WAGI_GRUP: Record<GrupaWieku, Wagi> = {
+  talent: { wiek: 10, poziom: 30, przyrost: 20, regularnosc: 15, forma: 0, doswiadczenie: 5, kierunek: 0, skutecznosc: 5, ocena: 15 },
+  doswiadczony: { wiek: 5, poziom: 15, przyrost: 0, regularnosc: 25, forma: 20, doswiadczenie: 15, kierunek: 0, skutecznosc: 5, ocena: 15 },
+  "": { wiek: 20, poziom: 20, przyrost: 0, regularnosc: 20, forma: 0, doswiadczenie: 15, kierunek: 5, skutecznosc: 5, ocena: 15 },
+};
+export function grupaWieku(wiek: number): GrupaWieku {
+  return (["talent", "doswiadczony"] as const).find((g) => wiek >= GRUPY_WIEKU[g].od && wiek <= GRUPY_WIEKU[g].do) || "";
+}
+/** Tyle ostatnich kolejek klubu patrzymy przy formie; mniej niż MIN_KOLEJEK to za mało, żeby mówić o trendzie. */
+export const KOLEJKI_FORMY = 10;
+export const MIN_KOLEJEK = 6;
+export const MINUTY_PELNEGO_WYSTEPU = 60;
+
 const POZIOMY_SENIORSKIE = /^(Ekstraklasa|I liga|II liga|III liga|IV liga)$/i;
 export function poziomSeniorski(liga: string): string {
   const p = poziomBezGrupy(liga);
@@ -86,6 +110,12 @@ export type DanePotencjalu = {
   /** Średnia z raportów skautów w skali 1-6. */
   ocena: number | null;
   waga: (liga: string) => number | null;
+  /** Minuty w kolejnych kolejkach klubu w tym sezonie, 0 = nie zagrał. Puste = nie znamy przebiegu. */
+  kolejki?: number[];
+  /** Mecze w seniorach w tym sezonie. */
+  mecze?: number | null;
+  /** Czy historia sezonów była już pobrana — bez niej „mało meczów" znaczy tylko „nie wiemy". */
+  historiaPobrana?: boolean;
 };
 
 export type SkladnikPotencjalu = { nazwa: string; punkty: number; max: number; opis: string; brak?: boolean };
@@ -99,6 +129,10 @@ export type WynikPotencjalu = {
   lataDoSzczytu: number;
   skladniki: SkladnikPotencjalu[];
   braki: string[];
+  grupaWieku: GrupaWieku;
+  /** Tylko grupa 21-24: próg 50 meczów w seniorach. */
+  prog: "" | "spełniony" | "za mało meczów" | "brak danych";
+  meczeSeniorskie: number;
 };
 
 export const KLASY: Record<KlasaPotencjalu, { nazwa: string; od: number }> = {
@@ -116,11 +150,13 @@ function punktyWieku(lata: number): number {
   return Math.max(0.5, 1 - (lata - LATA_PELNE) * 0.15);   // bardzo młody: czas jest, ryzyko większe
 }
 
+const srednia = (t: number[]) => t.reduce((s, x) => s + x, 0) / t.length;
+
 /** null = nie kwalifikuje się na listę (za stary, za młody, za mało gry, nie seniorzy, brak wieku). */
 export function ocenPotencjal(d: DanePotencjalu): WynikPotencjalu | null {
   if (d.wiek == null || !Number.isFinite(d.wiek)) return null;
   const okno = oknoSzczytu(d.pozycja);
-  if (d.wiek < WIEK_OD || d.wiek > okno.od) return null;
+  if (d.wiek < WIEK_OD || d.wiek > Math.max(okno.od, GRUPY_WIEKU.doswiadczony.do)) return null;
   const poziom = poziomSeniorski(d.liga);
   const waga = poziom ? d.waga(poziom) : null;
   if (!poziom || !waga) return null;
@@ -130,53 +166,77 @@ export function ocenPotencjal(d: DanePotencjalu): WynikPotencjalu | null {
   const najlepszyDawny = dawne.reduce((m, s) => Math.max(m, Number(s.minuty) || 0), 0);
   if (minuty < MIN_MINUT_SEZONU && najlepszyDawny < MIN_MINUT_DAWNIEJ) return null;
 
+  const grupa = grupaWieku(d.wiek), W = WAGI_GRUP[grupa], kolejki = d.kolejki || [];
   const skladniki: SkladnikPotencjalu[] = [];
   const braki: string[] = [];
-  const dodaj = (nazwa: string, max: number, ulamek: number, opis: string) =>
-    skladniki.push({ nazwa, max, punkty: +(ogranicz(ulamek) * max).toFixed(1), opis });
+  const dodaj = (nazwa: string, max: number, ulamek: number, opis: string) => {
+    if (max) skladniki.push({ nazwa, max, punkty: +(ogranicz(ulamek) * max).toFixed(1), opis });
+  };
 
   const pomin = (nazwa: string, max: number, czego: string) => {
+    if (!max) return;
     skladniki.push({ nazwa, max, punkty: max / 2, opis: "brak danych, liczymy połowę", brak: true });
     if (czego) braki.push(czego);
   };
 
   const lata = okno.od - d.wiek;
-  dodaj("Wiek", 20, punktyWieku(lata), lata > 0
+  dodaj("Wiek", W.wiek, punktyWieku(lata), lata > 0
     ? `${d.wiek} l., szczyt na tej pozycji ok. ${okno.od}-${okno.do} l.`
-    : `${d.wiek} l., wchodzi w szczyt (${okno.od}-${okno.do} l.)`);
+    : `${d.wiek} l., najlepszy wiek na tej pozycji (${okno.od}-${okno.do} l.)`);
 
-  dodaj("Poziom jak na wiek", 20, waga / oczekiwanyPoziom(d.wiek), `${poziom} w wieku ${d.wiek} lat`);
+  dodaj("Poziom jak na wiek", W.poziom, waga / oczekiwanyPoziom(d.wiek), `${poziom} w wieku ${d.wiek} lat`);
 
   const doZagrania = Math.max(d.minutyLideraKlubu || 0, minuty, MIN_MINUT_SEZONU);
   // 90% minut lidera klubu to już pewne miejsce w składzie — nie wymagamy kompletu.
-  dodaj("Regularność gry", 20, minuty / doZagrania / 0.9,
+  dodaj("Regularność gry", W.regularnosc, minuty / doZagrania / 0.9,
     `${liczba(minuty)} min, ${Math.round((minuty / doZagrania) * 100)}% minut najczęściej grającego w klubie`);
+
+  // PRZYROST MINUT: druga połowa rozegranych kolejek wobec pierwszej. Kto gra już prawie wszystko, nie ma
+  // z czego rosnąć, więc trzyma co najmniej 0,8.
+  if (kolejki.length >= MIN_KOLEJEK) {
+    const pol = Math.floor(kolejki.length / 2);
+    const wczesniej = srednia(kolejki.slice(0, pol)), teraz = srednia(kolejki.slice(-pol));
+    dodaj("Przyrost minut", W.przyrost, Math.max(0.5 + (teraz - wczesniej) / 60, teraz >= 75 ? 0.8 : 0),
+      `średnio ${Math.round(wczesniej)} → ${Math.round(teraz)} min na kolejkę w tym sezonie`);
+    // FORMA bez ocen meczowych: nie wiemy, JAK grał, tylko czy trener stawia na niego tydzień w tydzień.
+    const ostatnie = kolejki.slice(-KOLEJKI_FORMY);
+    const pelne = ostatnie.filter((m) => m >= MINUTY_PELNEGO_WYSTEPU).length;
+    dodaj("Stabilna forma", W.forma, pelne / ostatnie.length / 0.9,
+      `co najmniej ${MINUTY_PELNEGO_WYSTEPU} min w ${pelne} z ${ostatnie.length} ostatnich kolejek`);
+  } else {
+    pomin("Przyrost minut", W.przyrost, "przebieg meczów");
+    pomin("Stabilna forma", W.forma, "przebieg meczów");
+  }
 
   if (dawne.length) {
     const kapital = minuty * waga
       + dawne.reduce((s, x) => s + (Number(x.minuty) || 0) * (d.waga(poziomSeniorski(x.rozgrywki || "")) || 0), 0);
-    dodaj("Doświadczenie seniorskie", 15, kapital / oczekiwanyKapital(d.wiek),
+    dodaj("Doświadczenie seniorskie", W.doswiadczenie, kapital / oczekiwanyKapital(d.wiek),
       `${liczba(kapital)} min ważonych poziomem, sezony wcześniejsze: ${dawne.length}`);
     const teraz = rangaPoziomu(d.liga), przedtem = rangaPoziomu(dawne[0].rozgrywki || "");
-    dodaj("Kierunek kariery", 5, teraz < przedtem ? 1 : teraz === przedtem ? 0.5 : 0,
+    dodaj("Kierunek kariery", W.kierunek, teraz < przedtem ? 1 : teraz === przedtem ? 0.5 : 0,
       `${poziomBezGrupy(dawne[0].rozgrywki || "")} → ${poziom}`);
   } else {
-    pomin("Doświadczenie seniorskie", 15, "historia sezonów");
-    pomin("Kierunek kariery", 5, "");
+    pomin("Doświadczenie seniorskie", W.doswiadczenie, "historia sezonów");
+    pomin("Kierunek kariery", W.kierunek, "");
   }
 
   if (d.gole != null && minuty >= MIN_MINUT_SEZONU && !/bramkarz/i.test(d.pozycja) && okno.grupa !== OKNO_NIEZNANE.grupa) {
     const s = skutecznoscNaPozycji(d.pozycja, Number(d.gole) || 0, minuty);
-    dodaj("Skuteczność na pozycji", 5, (s.punkty + 0.5) / 1.5, s.opis);
-  } else pomin("Skuteczność na pozycji", 5, "");
+    dodaj("Skuteczność na pozycji", W.skutecznosc, (s.punkty + 0.5) / 1.5, s.opis);
+  } else pomin("Skuteczność na pozycji", W.skutecznosc, "");
 
   if (d.ocena != null && d.ocena > 0) {
     // Skala raportu 1-6: trójka to poziom przeciętny, piątka to wyróżniający się.
-    dodaj("Ocena skautów", 15, (d.ocena - 2.5) / 2.5, `średnia z raportów ${d.ocena.toFixed(1).replace(".", ",")}`);
-  } else pomin("Ocena skautów", 15, "raport skauta");
+    dodaj("Ocena skautów", W.ocena, (d.ocena - 2.5) / 2.5, `średnia z raportów ${d.ocena.toFixed(1).replace(".", ",")}`);
+  } else pomin("Ocena skautów", W.ocena, "raport skauta");
   if (okno.grupa === OKNO_NIEZNANE.grupa) braki.push("pozycja");
 
   const wynik = Math.round(skladniki.reduce((s, x) => s + x.punkty, 0));
   const klasa: KlasaPotencjalu = wynik >= KLASY.A.od ? "A" : wynik >= KLASY.B.od ? "B" : "C";
-  return { wynik, klasa, grupa: okno.grupa, szczytOd: okno.od, szczytDo: okno.do, lataDoSzczytu: Math.max(0, lata), skladniki, braki };
+  const meczeSeniorskie = (Number(d.mecze) || 0)
+    + dawne.reduce((s, x) => s + (Number(x.wystepy ?? (x as any).mecze) || 0), 0);
+  const prog = grupa !== "doswiadczony" ? "" : meczeSeniorskie >= MECZE_SENIORSKIE ? "spełniony"
+    : d.historiaPobrana || dawne.length ? "za mało meczów" : "brak danych";
+  return { grupaWieku: grupa, prog, meczeSeniorskie, wynik, klasa, grupa: okno.grupa, szczytOd: okno.od, szczytDo: okno.do, lataDoSzczytu: Math.max(0, lata), skladniki, braki };
 }
