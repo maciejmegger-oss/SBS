@@ -12,6 +12,7 @@ import { plikFlagi } from "./data/flagi";
 // 141 składowych) i przypisanie elementów do profili pozycyjnych.
 import { OBSZARY_PROFILU, LEGENDA_OCENY, DRABINA_NOTOWANIA } from "./data/profil-kompetencji";
 import { prognozaZawodnika, poziomBezGrupy } from "./prognoza";
+import { ocenPotencjal, poziomSeniorski, KLASY, OKNA_SZCZYTU, WIEK_OD, MIN_MINUT_SEZONU, MIN_MINUT_DAWNIEJ } from "./potencjal";
 import { PROFILE_POZYCJI, profilDlaNumeru, profilPoKodzie } from "./data/profil-pozycje";
 import { parsujSklad, podzielNaDruzyny } from "./domain/sklad";
 import { SKLADY_MECZOWE } from "./data/sklady-meczowe";
@@ -4988,6 +4989,7 @@ function renderNav(){
       viewingClubId = null;
       clubBrowse = { top: '', group: '', szukaj: '' };
       viewingRocznikGroup = null;
+      zakladkaZawodnikow = '';
       viewingAgencyId = null;
       compareIds = ['', '', ''];
       dashboardLeagueSelected = null;
@@ -5095,7 +5097,7 @@ function render(){
   const startRysowania = performance.now();
   const main = document.getElementById('main');
   odswiezIndeksy();
-  const pageKey = currentView + '|' + (viewingPlayerId||'') + '|' + (viewingClubId||'');
+  const pageKey = currentView + '|' + (viewingPlayerId||'') + '|' + (viewingClubId||'') + '|' + zakladkaZawodnikow;
   const pageChanged = pageKey !== lastRenderedPageKey;
   lastRenderedPageKey = pageKey;
   // Wejście do innej zakładki wraca do porcji wierszy. „Pokaż wszystkie" to decyzja na TEN widok
@@ -5171,14 +5173,14 @@ function navSignature(){
   // agencji i rocznika — wejście w agencję nie zmieniało sygnatury, więc do historii nie trafiał
   // żaden wpis, a „wstecz" wracało do ostatniego zapamiętanego widoku, czyli zwykle dashboardu.
   return JSON.stringify({v:currentView, p:viewingPlayerId, c:viewingClubId, a:viewingAgencyId,
-    r:viewingRocznikGroup, ct:clubBrowse.top, cg:clubBrowse.group, cmp:compareIds, ry:rynkiStan});
+    r:viewingRocznikGroup, zz:zakladkaZawodnikow, ct:clubBrowse.top, cg:clubBrowse.group, cmp:compareIds, ry:rynkiStan});
 }
 function syncHistory(){
   const sig = navSignature();
   if(sig === lastNavSig) return;      // ten sam widok (np. render po zapisie danych) — nie dubluj wpisu
   lastNavSig = sig;
   if(restoringFromHistory) return;    // przywracanie z historii nie tworzy nowego wpisu
-  const state = {currentView, viewingPlayerId, viewingClubId, viewingAgencyId, viewingRocznikGroup,
+  const state = {currentView, viewingPlayerId, viewingClubId, viewingAgencyId, viewingRocznikGroup, zakladkaZawodnikow,
     clubBrowseTop:clubBrowse.top, clubBrowseGroup:clubBrowse.group, compareIds:[...compareIds], rynkiStan:{...rynkiStan}};
   if(!historyInited){ navIndex = 0; history.replaceState({...state, navIndex}, ''); historyInited = true; }
   else { navIndex++; history.pushState({...state, navIndex}, ''); }
@@ -5201,6 +5203,7 @@ window.addEventListener('popstate', (e)=>{
   viewingClubId = (s && s.viewingClubId) || null;
   viewingAgencyId = (s && s.viewingAgencyId) || null;
   viewingRocznikGroup = (s && s.viewingRocznikGroup) || null;
+  zakladkaZawodnikow = (s && s.zakladkaZawodnikow) || '';
   navIndex = (s && typeof s.navIndex === 'number') ? s.navIndex : 0;
   editingPlayerId = null;
   if(clubBrowse){ clubBrowse.top = (s && s.clubBrowseTop) || ''; clubBrowse.group = (s && s.clubBrowseGroup) || ''; }
@@ -5844,8 +5847,136 @@ function stopkaListy(p, co){
   </div>`;
 }
 
+// ---- POTENCJAŁ: podzakładka Zawodników ---------------------------------------------------------
+//
+// Cały rachunek siedzi w src/potencjal.ts (czysty, z testem scripts/test-potencjal.mjs). Tutaj
+// zbieramy dane z kartoteki i rysujemy wynik. Niczego nie zapisujemy — oprócz przycisku Monitoring,
+// który działa tak samo jak na liście zawodników.
+let zakladkaZawodnikow = '';            // '' = kartoteka, 'potencjal' = lista potencjału
+const POTENCJAL_FILTR_PUSTY = { szukaj:'', poziom:'', grupa:'', klasa:'', agent:'', raport:'' };
+let potencjalFiltr: any = { ...POTENCJAL_FILTR_PUSTY };
+let potencjalMetodaOtwarta = false;
+
+function zakladkiZawodnikowHtml(){
+  return `<div class="filters" style="margin-bottom:12px;">${
+    pill('Kartoteka', zakladkaZawodnikow === '', 'zakladka-zawodnikow', {val:''})}${
+    pill('Potencjał', zakladkaZawodnikow === 'potencjal', 'zakladka-zawodnikow', {val:'potencjal'})}</div>`;
+}
+
+// Minuty bieżącego sezonu. Przebieg z protokołów zastępuje puste pole — ale go nie poprawia,
+// bo wpis w kartotece mógł zrobić człowiek.
+function minutySezonu(p){
+  if(p.minutes != null && p.minutes !== '') return Number(p.minutes) || 0;
+  return (p.przebieg || []).reduce((s,m)=> s + (Number(m && m.minuty) || 0), 0);
+}
+const rokSezonu = (s)=> Number((String(s || '').match(/20\d{2}/) || [])[0]) || 0;
+
+function daneDoPotencjalu(p, liderzy){
+  // Archiwum sezonów zawiera też sezon bieżący — bez odcięcia te same minuty policzyłyby się dwa razy.
+  const biezacy = rokSezonu(p.statsSeason) || rokSezonu(biezacySezonPilkarski());
+  const a = playerAvg(p.id);
+  return {
+    wiek: wiekZawodnika(p), pozycja: pozycjaDoPorownan(p), liga: ligaZawodnika(p),
+    minuty: minutySezonu(p), gole: p.goals == null || p.goals === '' ? null : Number(p.goals),
+    minutyLideraKlubu: liderzy.get(p.clubId) || 0,
+    sezony: sezonyKariery(p).filter(s=> rokSezonu(s.sezon) && rokSezonu(s.sezon) < biezacy),
+    ocena: a && a.overall != null ? Number(a.overall) : null,
+    waga: wagaPoziomu,
+  };
+}
+
+function listaPotencjalu(){
+  const kartoteka = czyKlient() ? DB.players.filter(maDostepDoZawodnika) : DB.players;
+  const liderzy = new Map();
+  DB.players.forEach(p=>{
+    if(!p.clubId) return;
+    const m = minutySezonu(p);
+    if(m > (liderzy.get(p.clubId) || 0)) liderzy.set(p.clubId, m);
+  });
+  const lista = [];
+  let bezRocznika = 0;
+  kartoteka.forEach(p=>{
+    if(!poziomSeniorski(ligaZawodnika(p))) return;
+    if(!rocznikZawodnika(p)){ if(minutySezonu(p) >= MIN_MINUT_SEZONU) bezRocznika++; return; }
+    const w = ocenPotencjal(daneDoPotencjalu(p, liderzy));
+    if(w) lista.push({ p, w });
+  });
+  const nazwisko = (x)=> `${x.p.lastName||''} ${x.p.firstName||''}`;
+  lista.sort((x,y)=> y.w.wynik - x.w.wynik || nazwisko(x).localeCompare(nazwisko(y), 'pl'));
+  return { lista, bezRocznika };
+}
+
+function viewPotencjal(){
+  const { lista: wszyscy, bezRocznika } = listaPotencjalu();
+  const f = potencjalFiltr;
+  const q = szukajNorm(f.szukaj);
+  const lista = wszyscy.filter(({p,w})=>
+    (!f.poziom || poziomSeniorski(ligaZawodnika(p)) === f.poziom)
+    && (!f.grupa || w.grupa === f.grupa)
+    && (!f.klasa || w.klasa === f.klasa)
+    && (!f.agent || (f.agent === 'tak') === !!p.hasAgent)
+    && (!f.raport || (f.raport === 'tak') === !w.braki.includes('raport skauta'))
+    && (!q || szukajNorm([p.firstName, p.lastName, clubName(p.clubId)].join(' ')).includes(q)));
+  const porcja = porcjaListy(lista, 'potencjal');
+  const wybor = (pole, tytul, opcje)=> `<select data-potencjal-filtr="${pole}" aria-label="${esc(tytul)}">
+      <option value="">${esc(tytul)}: wszystkie</option>
+      ${opcje.map(([w,n])=>`<option value="${esc(w)}" ${f[pole]===w?'selected':''}>${esc(n)}</option>`).join('')}
+    </select>`;
+  const klasaBadge = { A:'reco', B:'watching', C:'tab-chip' };
+  const zawezone = Object.values(f).some(Boolean);
+
+  const wiersze = porcja.widoczne.map(({p,w}, i)=>`<tr class="player-row" data-action="row-open-player" data-id="${esc(p.id)}" style="cursor:pointer;" title="Kliknij, aby otworzyć profil">
+      <td style="color:var(--ink-soft);font-size:12px;text-align:right;">${i+1}</td>
+      <td>${komorkaZawodnika(p)}</td>
+      <td style="text-align:right;">${esc(wiekZawodnika(p))}
+        <span class="club-sub" style="display:block;white-space:nowrap;">${w.lataDoSzczytu ? `do szczytu: ${w.lataDoSzczytu}` : 'szczyt'}</span></td>
+      <td>${chipPozycji(p)}</td>
+      <td><span class="club-name">${esc(clubName(p.clubId))}</span><span class="club-sub" style="display:block;">${esc(ligaZawodnika(p))}</span></td>
+      <td style="text-align:right;">${minutySezonu(p)}${p.statsSeason ? `<span class="club-sub" style="display:block;">${esc(p.statsSeason)}</span>` : ''}</td>
+      <td><strong class="potencjal-wynik">${w.wynik}</strong> <span class="badge ${klasaBadge[w.klasa]}">${esc(KLASY[w.klasa].nazwa)}</span>
+        ${w.braki.length ? `<span class="club-sub" style="display:block;margin-top:3px;">Brakuje: ${esc(w.braki.join(', '))}</span>` : ''}</td>
+      <td onclick="event.stopPropagation()" style="cursor:default;min-width:210px;"><details class="potencjal-skladniki"><summary>Skąd ten wynik</summary>
+        ${w.skladniki.map(s=>`<div><strong>${esc(s.nazwa)}</strong> ${String(s.punkty).replace('.',',')}/${s.max}<span class="club-sub" style="display:block;">${esc(s.opis)}</span></div>`).join('')}
+      </details></td>
+      <td>${p.hasAgent ? 'Tak' : p.agentCheckedAt ? 'Nie' : 'Nie ?'}${p.contractUntil ? `<span class="club-sub" style="display:block;">kontrakt do ${esc(p.contractUntil)}</span>` : ''}</td>
+      <td style="white-space:nowrap;"><button class="link-btn" data-action="add-to-monitoring" data-id="${esc(p.id)}" title="${p.monitored?'W Monitoringu — kliknij, aby usunąć':'Dodaj do Monitoringu'}" style="color:${p.monitored?'var(--good)':'var(--gold-dark)'};">${p.monitored?'✓ Monitoring':'+ Monitoring'}</button></td>
+    </tr>`).join('');
+
+  return `
+  <h2 class="view-title">Potencjał</h2>
+  <p class="view-sub">Młodzi zawodnicy, którzy już grają w seniorach, a do najlepszego wieku na swojej pozycji mają jeszcze czas. Od najwyższego wyniku.</p>
+  ${zakladkiZawodnikowHtml()}
+  <div class="filters">
+    <input id="potencjal-szukaj" placeholder="Szukaj zawodnika lub klubu..." aria-label="Szukaj zawodnika lub klubu" value="${esc(f.szukaj)}" style="min-width:230px;">
+    ${wybor('poziom', 'Liga', ['Ekstraklasa','I liga','II liga','III liga','IV liga'].map(x=>[x,x]))}
+    ${wybor('grupa', 'Pozycja', [...OKNA_SZCZYTU.map(o=>[o.grupa,o.grupa]), ['Pozycja nieznana','Pozycja nieznana']])}
+    ${wybor('klasa', 'Ocena', Object.keys(KLASY).map(k=>[k, KLASY[k].nazwa]))}
+    ${wybor('agent', 'Menedżer', [['tak','Tak'],['nie','Nie']])}
+    ${wybor('raport', 'Raport', [['tak','Jest'],['nie','Brak']])}
+    ${zawezone ? '<button class="secondary" data-action="potencjal-wyczysc">Wyczyść filtry</button>' : ''}
+  </div>
+  <details id="potencjal-metoda" class="card potencjal-metoda" ${potencjalMetodaOtwarta ? 'open' : ''}>
+    <summary>Jak liczymy wynik</summary>
+    <p>Na listę wchodzi zawodnik od ${WIEK_OD} lat do początku szczytu na swojej pozycji, z Ekstraklasy, I, II, III lub IV ligi, który ma co najmniej ${MIN_MINUT_SEZONU} minut w tym sezonie albo ${MIN_MINUT_DAWNIEJ} w jednym z poprzednich.</p>
+    <p><strong>Najlepszy wiek na pozycji:</strong> ${OKNA_SZCZYTU.map(o=>`${esc(o.grupa.toLowerCase())} ${o.od}–${o.do}`).join(', ')}.</p>
+    <p><strong>Punkty (razem 100):</strong> wiek 20, poziom rozgrywek jak na wiek 20, regularność gry 20, doświadczenie seniorskie 15, ocena skautów 15, kierunek kariery 5, skuteczność na pozycji 5. Czego nie ma w kartotece, za to dajemy połowę punktów i piszemy, czego brakuje.</p>
+    <p><strong>Skąd granice wieku:</strong> dziewięć kadr z sezonu 2026/27 (Arsenal, Como, Sporting, Porto, Benfica, Eintracht, Dortmund, Ajax, Feyenoord). Zawodnicy do 25 lat to 62% widocznych nazwisk i 67% wartości rynkowej. Najwcześniej drożeją skrzydłowi (średnio 22 lata, licząc wartością), potem pomocnicy i boczni obrońcy (24), stoperzy (25), napastnicy (26) i bramkarze (28).</p>
+    <p>Od ${KLASY.A.od} punktów: ${KLASY.A.nazwa}. Od ${KLASY.B.od}: ${KLASY.B.nazwa}. Niżej: ${KLASY.C.nazwa}. Wagi są umowne. Wynik mówi, kogo obejrzeć najpierw, a nie ile zawodnik jest wart.</p>
+  </details>
+  <p class="note" style="margin:0 0 10px;">Zawodników na liście: ${lista.length}${zawezone ? ` / ${wszyscy.length}` : ''}${bezRocznika ? `. Poza listą: ${bezRocznika} grających regularnie bez wpisanego rocznika.` : ''}</p>
+  <div class="card tabela-przewijana potencjal-tabela" style="padding:0;">
+    <table>
+      <thead><tr><th style="width:34px;text-align:right;">Lp.</th><th>Zawodnik</th><th style="text-align:right;">Wiek</th><th>Pozycja</th><th>Klub</th>
+        <th style="text-align:right;">Minuty</th><th>Wynik</th><th>Składniki</th><th>Menedżer</th><th></th></tr></thead>
+      <tbody>${wiersze || '<tr><td colspan="10"><div class="empty">Brak zawodników pasujących do filtrów.</div></td></tr>'}</tbody>
+    </table>
+  </div>
+  ${stopkaListy(porcja, 'zawodników')}`;
+}
+
 function viewPlayers(){
   if(viewingPlayerId) return viewPlayerDetail(viewingPlayerId);
+  if(zakladkaZawodnikow === 'potencjal' && !viewingRocznikGroup) return viewPotencjal();
 
   let list = DB.players.slice();
   if(viewingRocznikGroup){
@@ -5941,6 +6072,7 @@ function viewPlayers(){
     <span style="display:inline-flex;align-items:center;gap:6px;margin-left:12px;">
       <span style="display:inline-block;width:22px;height:12px;border-radius:3px;background:var(--row-mlodszy);box-shadow:inset 3px 0 0 var(--good);"></span>
       młodszy rocznik niż jego kategoria</span></p>
+  ${viewingRocznikGroup ? '' : zakladkiZawodnikowHtml()}
   ${viewingRocznikGroup ? `<div style="display:flex;gap:8px;margin-bottom:12px;">
     <button class="secondary" data-action="back-rocznik">← Wróć do roczników</button>
     <button class="danger" data-action="delete-rocznik" data-year="${viewingRocznikGroup.match(/\d{4}/)[0]}" title="Usuń wszystkich zawodników z tego rocznika">🗑️ Usuń cały rocznik</button>
@@ -19395,6 +19527,14 @@ function attachHandlers(){
   main.querySelectorAll('[data-action="agent-import"]').forEach(b=>b.onclick=()=>openAgentImportModal());
   main.querySelectorAll('[data-action="agencies-import"]').forEach(b=>b.onclick=()=>openAgenciesImportModal());
   main.querySelectorAll<HTMLElement>('[data-action="kontakty-agencji"]').forEach(b=>b.onclick=()=>openKontaktyAgencjiModal());
+  main.querySelectorAll<HTMLElement>('[data-action="zakladka-zawodnikow"]').forEach(b=>b.onclick=()=>{ zakladkaZawodnikow = b.dataset.val || ''; render(); });
+  pisanieZOdroczeniem(main.querySelector('#potencjal-szukaj'), (v)=>{ potencjalFiltr.szukaj = v; });
+  main.querySelectorAll<HTMLSelectElement>('select[data-potencjal-filtr]').forEach(sel=>sel.onchange=()=>{
+    potencjalFiltr[sel.dataset.potencjalFiltr] = sel.value; render();
+  });
+  main.querySelectorAll<HTMLElement>('[data-action="potencjal-wyczysc"]').forEach(b=>b.onclick=()=>{ potencjalFiltr = {...POTENCJAL_FILTR_PUSTY}; render(); });
+  const metodaPotencjalu = main.querySelector<HTMLDetailsElement>('#potencjal-metoda');
+  if(metodaPotencjalu) metodaPotencjalu.ontoggle = ()=>{ potencjalMetodaOtwarta = metodaPotencjalu.open; };
   pisanieZOdroczeniem(main.querySelector('#wolni-szukaj'), (v)=>{ wolniFiltr.szukaj = v; });
   main.querySelectorAll<HTMLSelectElement>('select[data-wolni-filtr]').forEach(sel=>sel.onchange=()=>{
     wolniFiltr[sel.dataset.wolniFiltr] = sel.value; render();

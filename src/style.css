@@ -1799,3 +1799,15 @@ body.bez-kasowania #delete-selected-agencies-btn{
 .wolni-tabela .club-sub{font-size:11.5px;color:var(--ink-soft);}
 .wolni-tabela .badge.reco{color:var(--heading);}
 .wolni-tabela .link-btn{padding-left:0;margin-right:8px;}
+
+/* Potencjał: podzakładka Zawodników. */
+.potencjal-tabela .club-sub,.potencjal-metoda p{color:var(--ink-soft);}
+.potencjal-tabela .club-sub{font-size:11.5px;}
+.potencjal-tabela .badge.reco{color:var(--heading);}
+.potencjal-wynik{font-size:17px;color:var(--heading);margin-right:4px;}
+.potencjal-tabela td{vertical-align:top;}
+.potencjal-skladniki summary,.potencjal-metoda summary{cursor:pointer;color:var(--heading);font-weight:600;}
+.potencjal-skladniki summary{font-size:12.5px;}
+.potencjal-skladniki div{font-size:12.5px;margin-top:6px;}
+.potencjal-metoda{margin-bottom:12px;}
+.potencjal-metoda p{margin:8px 0 0;font-size:13px;max-width:75ch;}

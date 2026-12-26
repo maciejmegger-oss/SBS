@@ -833,4 +833,17 @@ export const DE: Record<string, string> = {
   'pozycja nieznana': 'Position unbekannt',
   'Brak zawodników pasujących do filtrów.': 'Keine Spieler entsprechen den Filtern.',
   'Zawodnicy do wzięcia od Ekstraklasy do 3. ligi: bez klubu, na liście transferowej, do wypożyczenia albo z zapowiedzianym odejściem. Stan na': 'Verfügbare Spieler von der Ekstraklasa bis zur 3. Liga: vereinslos, auf der Transferliste, zum Verleih oder vor dem Abgang. Stand:',
+
+  // ---- Potencjał ----
+  'Kartoteka': 'Kartei',
+  'Młodzi zawodnicy, którzy już grają w seniorach, a do najlepszego wieku na swojej pozycji mają jeszcze czas. Od najwyższego wyniku.': 'Junge Spieler, die bereits bei den Senioren spielen und das beste Alter für ihre Position noch vor sich haben. Höchster Wert zuerst.',
+  'Skąd ten wynik': 'Zusammensetzung',
+  'Jak liczymy wynik': 'So wird der Wert berechnet',
+  'Składniki': 'Bestandteile',
+  'Do monitorowania': 'Beobachten',
+  'Do rozwoju': 'Entwickeln',
+  'do szczytu': 'Jahre bis zum Höhepunkt',
+  'Ocena: wszystkie': 'Bewertung: alle',
+  'Menedżer: wszystkie': 'Berater: alle',
+  'Raport: wszystkie': 'Bericht: alle',
 };

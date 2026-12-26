@@ -834,4 +834,17 @@ export const EN: Record<string, string> = {
   'pozycja nieznana': 'position unknown',
   'Brak zawodników pasujących do filtrów.': 'No players match the filters.',
   'Zawodnicy do wzięcia od Ekstraklasy do 3. ligi: bez klubu, na liście transferowej, do wypożyczenia albo z zapowiedzianym odejściem. Stan na': 'Players available from Ekstraklasa to the 3rd league: without a club, transfer-listed, available on loan or about to leave. As of',
+
+  // ---- Potencjał ----
+  'Kartoteka': 'Database',
+  'Młodzi zawodnicy, którzy już grają w seniorach, a do najlepszego wieku na swojej pozycji mają jeszcze czas. Od najwyższego wyniku.': 'Young players already playing senior football who still have time before the peak age for their position. Highest score first.',
+  'Skąd ten wynik': 'Score breakdown',
+  'Jak liczymy wynik': 'How the score works',
+  'Składniki': 'Components',
+  'Do monitorowania': 'To monitor',
+  'Do rozwoju': 'To develop',
+  'do szczytu': 'years to peak',
+  'Ocena: wszystkie': 'Rating: all',
+  'Menedżer: wszystkie': 'Agent: all',
+  'Raport: wszystkie': 'Report: all',
 };
