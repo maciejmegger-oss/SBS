@@ -2536,6 +2536,9 @@ async function loadAllInner(){
     const bezStarych = L.filter((l:any)=>!CLJ_U17_STARE[l] && l !== 'CLJ U17');
     const brakujace = CLJ_U17_NOWE.filter(n=>!bezStarych.includes(n));
     bezStarych.splice(gdzieStare >= 0 ? gdzieStare : bezStarych.length, 0, ...brakujace);
+    // Gr. I przed gr. II — odwrotna kolejność w panelu myliła grupy przy zbieraniu (26.12.2026).
+    const gr1 = bezStarych.indexOf('CLJ U17 gr. I'), gr2 = bezStarych.indexOf('CLJ U17 gr. II');
+    if(gr2 >= 0 && gr2 < gr1){ bezStarych[gr2] = 'CLJ U17 gr. I'; bezStarych[gr1] = 'CLJ U17 gr. II'; }
     if(bezStarych.length !== L.length || bezStarych.some((l:any,i:number)=>l !== L[i])){
       L.length = 0; L.push(...bezStarych);
       try{ await saveSettings(); }catch(e){ console.error('CLJ U17 — zapis listy lig:', e); }
