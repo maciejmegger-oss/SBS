@@ -1793,3 +1793,9 @@ body.bez-kasowania #delete-selected-agencies-btn{
    jak usterka wydruku, a nie jak świadomy układ. */
 .pzj-siatka-jedna{grid-template-columns:1fr;}
 @media print{ .pzj-siatka-jedna{grid-template-columns:1fr !important;} }
+
+/* Wolni Zawodnicy: druga linia w komórce przygaszona, a zielona plakietka z ciemniejszym tekstem —
+   --good na --good-bg w jasnym motywie ma kontrast 4,0, poniżej progu czytelności 4,5. */
+.wolni-tabela .club-sub{font-size:11.5px;color:var(--ink-soft);}
+.wolni-tabela .badge.reco{color:var(--heading);}
+.wolni-tabela .link-btn{padding-left:0;margin-right:8px;}

@@ -30,6 +30,7 @@ import LNP_ZBIERACZ from "../public/zakladka-lnp-v2.js?raw";
 import { PZPN, ZWIAZKI_WOJEWODZKIE, adresPocztowy } from "./data/federacja";
 import { KONTAKTY_EUROPA as KONTAKTY_EUROPA_SCOUTING, RANKINGI_CIES } from "./data/kontakty-europa";
 import { KONTAKTY_AKADEMIE } from "./data/kontakty-akademii";
+import WOLNI_ZAWODNICY from "./data/wolni-zawodnicy.json";
 // Kontakty → Europa to dwie bazy z dwóch arkuszy: ludzie od scoutingu (Kluby_Europa_Kontakty_Scouting.xlsx)
 // i szefowie akademii (oraz rekrutacji) w ligach Szwecji, Norwegii i Szkocji (arkusze *_Akademie_*.xlsx) —
 // do aplikowania na stanowisko dyrektora / koordynatora akademii. Osobne pliki, bo każdy arkusz generuje
@@ -4769,6 +4770,7 @@ const NAV_ITEMS = [
   {id:"talent", label:"Talent"},
   {id:"rynki", label:"Rynki"},
   {id:"committee", label:"Scout Transfer"},
+  {id:"wolni", label:"Wolni Zawodnicy"},
   {id:"federacja", label:"Federacja"},
   {id:"agencies", label:"Menedżerowie"},
   {id:"contacts", label:"Kontakty"},
@@ -5129,6 +5131,7 @@ function render(){
   else if(currentView==="talent") main.innerHTML = viewTalent();
   else if(currentView==="rynki") main.innerHTML = viewRynki();
   else if(currentView==="federacja") main.innerHTML = viewFederacja();
+  else if(currentView==="wolni") main.innerHTML = viewWolniZawodnicy();
   else if(currentView==="agencies") main.innerHTML = viewAgencies();
   else if(currentView==="contacts") main.innerHTML = viewContacts();
   else if(currentView==="settings") main.innerHTML = viewSettings();
@@ -19392,6 +19395,11 @@ function attachHandlers(){
   main.querySelectorAll('[data-action="agent-import"]').forEach(b=>b.onclick=()=>openAgentImportModal());
   main.querySelectorAll('[data-action="agencies-import"]').forEach(b=>b.onclick=()=>openAgenciesImportModal());
   main.querySelectorAll<HTMLElement>('[data-action="kontakty-agencji"]').forEach(b=>b.onclick=()=>openKontaktyAgencjiModal());
+  pisanieZOdroczeniem(main.querySelector('#wolni-szukaj'), (v)=>{ wolniFiltr.szukaj = v; });
+  main.querySelectorAll<HTMLSelectElement>('select[data-wolni-filtr]').forEach(sel=>sel.onchange=()=>{
+    wolniFiltr[sel.dataset.wolniFiltr] = sel.value; render();
+  });
+  main.querySelectorAll<HTMLElement>('[data-action="wolni-wyczysc"]').forEach(b=>b.onclick=()=>{ wolniFiltr = {...WOLNI_FILTR_PUSTY}; render(); });
   const agencySearchInput = main.querySelector('#agency-search');
   pisanieZOdroczeniem(agencySearchInput, (v)=>{ agencySearchQuery = v; });
   const agencySortSelect = main.querySelector('#agency-sort');
@@ -25318,6 +25326,128 @@ function drukujListeAgencji(){
   okno.document.close();
   // Druk wołamy dopiero, gdy okno skończy składać stronę — inaczej podgląd bywa pusty.
   okno.onload = ()=>{ try{ okno.focus(); okno.print(); }catch(e){ /* użytkownik może wydrukować ręcznie */ } };
+}
+
+// ---- WOLNI ZAWODNICY ------------------------------------------------------------------------
+//
+// Lista powstaje poza aplikacją: codzienny przegląd wiadomości transferowych zapisuje plik JSON,
+// a scripts/wczytaj-wolnych-zawodnikow.mjs przenosi go do src/data (bez pozycji niepotwierdzonych).
+// Widok tylko pokazuje — niczego nie zapisuje w bazie ani nie dopisuje do kartotek.
+const WOLNI_FILTR_PUSTY = { szukaj:'', kategoria:'', liga:'', pozycja:'', kolejnosc:'najnowsze' };
+let wolniFiltr: any = { ...WOLNI_FILTR_PUSTY };
+const WOLNI_KOLOR = {
+  'Wolna ręka': 'reco',
+  'Klub pożegnał / kontrakt rozwiązany': 'reco',
+  'Lista transferowa': 'watching',
+  'Do wypożyczenia': 'watching',
+};
+
+function wiekWolnego(z){
+  const wiek = z.data_urodzenia ? wiekZDaty(z.data_urodzenia) : -1;
+  return wiek > 0 ? wiek : (z.wiek || '');
+}
+
+function wolniWidoczni(){
+  const f = wolniFiltr;
+  const szukane = szukajNorm(f.szukaj);
+  const lista = WOLNI_ZAWODNICY.zawodnicy.filter((z:any)=>
+    (!f.kategoria || z.kategoria === f.kategoria)
+    && (!f.liga || z.liga === f.liga)
+    && (!f.pozycja || (f.pozycja === '?' ? !z.pozycja : z.pozycja === f.pozycja))
+    && (!szukane || szukajNorm([z.zawodnik, z.klub, z.nowy_klub].join(' ')).includes(szukane)));
+  const nazwisko = (z)=> z.zawodnik.split(' ').slice(1).join(' ') || z.zawodnik;
+  const wgNazwiska = (a,b)=> nazwisko(a).localeCompare(nazwisko(b), 'pl');
+  return lista.sort((a:any,b:any)=>
+    f.kolejnosc === 'nazwisko' ? wgNazwiska(a,b)
+    : f.kolejnosc === 'wiek' ? (Number(wiekWolnego(a)) || 99) - (Number(wiekWolnego(b)) || 99) || wgNazwiska(a,b)
+    : b.data_informacji.localeCompare(a.data_informacji) || wgNazwiska(a,b));
+}
+
+// Kartoteka tego samego człowieka w naszej bazie. Samo nazwisko nie wystarcza (Kacprów Nowaków
+// jest kilku), więc musi się zgadzać także data urodzenia, a gdy jej w kartotece brak — rocznik.
+// Wynik trzymamy do zmiany indeksu szukania, bo przejście po całej bazie przy każdej literze to za dużo.
+let kartotekiWolnych: any = null;
+function kartotekaWolnego(z){
+  const indeks = zbudujIndeksSzukania();
+  if(!kartotekiWolnych || kartotekiWolnych.indeks !== indeks){
+    const szukani = new Set(WOLNI_ZAWODNICY.zawodnicy.map(w=>szukajNorm(w.zawodnik)));
+    const wgNazwy = new Map();
+    DB.players.forEach(p=>{
+      const klucz = szukajNorm(`${p.firstName||''} ${p.lastName||''}`);
+      if(!szukani.has(klucz)) return;
+      if(!wgNazwy.has(klucz)) wgNazwy.set(klucz, []);
+      wgNazwy.get(klucz).push(p);
+    });
+    kartotekiWolnych = { indeks, wgNazwy };
+  }
+  if(!z.data_urodzenia) return null;
+  const osoby = kartotekiWolnych.wgNazwy.get(szukajNorm(z.zawodnik)) || [];
+  return osoby.find(p=>p.birthDate === z.data_urodzenia)
+    || osoby.find(p=>!p.birthDate && String(p.birthYear||'') === z.data_urodzenia.slice(0,4)) || null;
+}
+
+function viewWolniZawodnicy(){
+  const wszyscy: any[] = WOLNI_ZAWODNICY.zawodnicy;
+  const lista: any[] = wolniWidoczni();
+  const f = wolniFiltr;
+  const data = (d)=> /^\d{4}-\d{2}-\d{2}$/.test(d||'') ? d.split('-').reverse().join('.') : String(d||'');
+  const wybor = (pole, tytul, wartosci)=> `<select data-wolni-filtr="${pole}" aria-label="${tytul}">
+      <option value="">${tytul}: wszystkie</option>
+      ${wartosci.map(w=>`<option value="${esc(w)}" ${f[pole]===w?'selected':''}>${esc(w === '?' ? 'Brak danych' : w)}</option>`).join('')}
+    </select>`;
+  const rozne = (pole)=> [...new Set(wszyscy.map(z=>z[pole]))].filter(Boolean);
+  const pozycje = rozne('pozycja').sort((a:any,b:any)=>a.localeCompare(b,'pl'));
+  if(wszyscy.some(z=>!z.pozycja)) pozycje.push('?');
+  const odnosnik = (adres, napis)=>{
+    const url = adresZewnetrzny(adres);
+    return url ? `<a class="link-btn" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${napis}</a>` : '';
+  };
+
+  const wiersze = lista.map((z,i)=>{
+    const p = kartotekaWolnego(z);
+    return `<tr>
+      <td style="color:var(--ink-soft);font-size:12px;text-align:right;">${i+1}</td>
+      <td><strong>${esc(z.zawodnik)}</strong>${z.dodano === WOLNI_ZAWODNICY.aktualizacja ? ' <span class="badge tab-chip" title="Dopisany przy ostatniej aktualizacji">Nowy</span>' : ''}
+        <span class="club-sub" style="display:block;">${esc(z.pozycja || 'pozycja nieznana')}</span></td>
+      <td style="text-align:right;">${esc(wiekWolnego(z) || '—')}</td>
+      <td>${esc(z.klub)}<span class="club-sub" style="display:block;">${esc(z.liga)}</span></td>
+      <td><span class="badge ${WOLNI_KOLOR[z.kategoria] || 'tab-chip'}">${esc(z.kategoria)}</span>
+        ${z.kontrakt_do ? `<span class="club-sub" style="display:block;margin-top:3px;">kontrakt do ${esc(data(z.kontrakt_do))}</span>` : ''}</td>
+      <td>${esc(z.nowy_klub || '—')}</td>
+      <td style="min-width:190px;">${esc(z.uwagi)}
+        <span class="club-sub" style="display:block;">${esc(data(z.data_informacji))} · ${z.pewnosc === 'Klub' ? 'potwierdził klub' : 'wg mediów'}</span>
+        ${odnosnik(z.zrodlo, 'Źródło')} ${odnosnik(z.profil_90minut, '90minut')}
+        ${p ? `<button class="link-btn" data-action="view-player" data-id="${esc(p.id)}" title="Otwórz kartotekę tego zawodnika w SBS">Kartoteka</button>` : ''}</td>
+    </tr>`;
+  }).join('');
+
+  const zawezone = f.szukaj || f.kategoria || f.liga || f.pozycja;
+  return `
+  <h2 class="view-title">Wolni Zawodnicy</h2>
+  <p class="view-sub">Zawodnicy do wzięcia od Ekstraklasy do 3. ligi: bez klubu, na liście transferowej, do wypożyczenia
+    albo z zapowiedzianym odejściem. Stan na ${esc(data(WOLNI_ZAWODNICY.aktualizacja))}.</p>
+
+  <div class="filters">
+    <input id="wolni-szukaj" placeholder="Szukaj zawodnika lub klubu..." aria-label="Szukaj zawodnika lub klubu" value="${esc(f.szukaj)}" style="min-width:230px;">
+    ${wybor('kategoria', 'Status', rozne('kategoria'))}
+    ${wybor('liga', 'Liga', rozne('liga'))}
+    ${wybor('pozycja', 'Pozycja', pozycje)}
+    <select data-wolni-filtr="kolejnosc" aria-label="Kolejność na liście">
+      <option value="najnowsze" ${f.kolejnosc==='najnowsze'?'selected':''}>Od najnowszych</option>
+      <option value="nazwisko" ${f.kolejnosc==='nazwisko'?'selected':''}>Alfabetycznie</option>
+      <option value="wiek" ${f.kolejnosc==='wiek'?'selected':''}>Od najmłodszych</option>
+    </select>
+    ${zawezone ? '<button class="secondary" data-action="wolni-wyczysc">Wyczyść filtry</button>' : ''}
+  </div>
+  <p class="note" style="margin:0 0 10px;">Zawodników na liście: ${lista.length}${zawezone ? ` / ${wszyscy.length}` : ''}</p>
+
+  <div class="card tabela-przewijana wolni-tabela" style="padding:0;">
+    <table>
+      <thead><tr><th style="width:34px;text-align:right;">Lp.</th><th>Zawodnik</th><th style="text-align:right;">Wiek</th>
+        <th>Ostatni klub</th><th>Status</th><th>Nowy klub</th><th>Informacja</th></tr></thead>
+      <tbody>${wiersze || '<tr><td colspan="7"><div class="empty">Brak zawodników pasujących do filtrów.</div></td></tr>'}</tbody>
+    </table>
+  </div>`;
 }
 
 function viewAgencies(){
