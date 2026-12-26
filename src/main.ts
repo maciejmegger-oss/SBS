@@ -16215,7 +16215,7 @@ function policzMeczeKlubu(clubId, zawodnicy){
   const idRywala = new Map();
   const rywalWGrupie = (nazwa)=>{
     if(!idRywala.has(nazwa)){
-      const c = rywaleGrupy.find(x=> importNorm(x.name) === importNorm(nazwa)) || rywaleGrupy.find(x=> klubyToSamo(x.name, nazwa));
+      const c = klubZListy(rywaleGrupy, nazwa);
       idRywala.set(nazwa, c ? c.id : '');
     }
     return idRywala.get(nazwa);
@@ -24085,6 +24085,27 @@ const tenSamCzlon = (x, y)=>{
 // rywala. Bez zdjęcia go mecz z Jagiellonią policzyłby się przy ponownym wklejeniu drugi raz.
 const kluczBezSsa = (k)=> String(k||'').replace(/-ssa(?=[-|]|$)/, '');
 const odciskKlubu = (nazwa)=>{ const b = rozbijNazweKlubu(nazwa); return b.numer + '|' + b.rdzen.slice().sort().join('-'); };
+// KATEGORIA WIEKOWA W NAZWIE KARTY NIE JEST CZĘŚCIĄ NAZWY KLUBU (zgłoszenie 26.12.2026, CLJ U17).
+//
+// ŁNP pisze „ŁKS Łódź S.A.", karta nazywa się „ŁKS Łódź S.A. U17". Z ŁKS-u po zdjęciu skrótów zostaje
+// samo „łódź", więc bez dokładnego trafienia pasowały też Widzew i oba SMS-y — cztery kluby naraz to
+// odmowa i ŁKS stał na 17/4. Tak samo „AKS SMS Grot Łódź" mylił się z „UKS SMS Łódź".
+const bezKategorii = (nazwa)=> String(nazwa||'').replace(/\s+U\s*-?\s*1[4-9]\s*$/i, '');
+// Klub z listy, którego nazwa to TEN klub: najpierw dokładnie, potem po odcisku, na końcu po członach —
+// i tylko gdy trafienie jest jedno.
+function klubZListy(kluby, nazwa){
+  const n = importNorm(bezKategorii(nazwa)), o = odciskKlubu(bezKategorii(nazwa));
+  for(const pasuje of [
+    (c)=> importNorm(bezKategorii(c.name)) === n,
+    (c)=> odciskKlubu(bezKategorii(c.name)) === o,
+    (c)=> klubyToSamo(bezKategorii(c.name), bezKategorii(nazwa)),
+  ]){
+    const trafione = kluby.filter(pasuje);
+    if(trafione.length === 1) return trafione[0];
+    if(trafione.length > 1) return null;
+  }
+  return null;
+}
 const wielkoscKartoteki = (klub)=> zawodnicyKlubu(klub.id).length;
 
 function dopasujKlubDoNazwy(nazwa, podpowiedzGrupa, poziom){
@@ -24140,6 +24161,13 @@ function dopasujKlubDoNazwy(nazwa, podpowiedzGrupa, poziom){
   }
 
   if(pasujace.length === 1) return pasujace[0];
+
+  if(/^CLJ/.test(poziom || '')){
+    // Najpierw w otwartej grupie, potem na całym poziomie.
+    const zGrupy = pasujace.filter(c=>wTychRozgrywkach(c.league, podpowiedzGrupa));
+    const ten = klubZListy(zGrupy, nazwa) || klubZListy(pasujace, nazwa);
+    if(ten) return ten;
+  }
 
   // KIEDY NAZWA PASUJE DO KILKU KLUBÓW, PIERWSZEŃSTWO MA GRUPA, W KTÓREJ PRACUJESZ. „Pogoń"
   // pasuje do Barlinka, Lęborka i Szczecina naraz — bez tego dorobek trafiałby do klubu

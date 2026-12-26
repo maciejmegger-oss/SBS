@@ -23,9 +23,9 @@ const kod = [
   wytnij(/const importNorm = [\s\S]*?\.replace\(\/\[\^a-z0-9\]\/g,''\);/),
   wytnij(/const SZUM_NAZWY_KLUBU = .*;/), wytnij(/const NUMER_ZESPOLU = .*;/),
   wytnij(/const SKROTY_NAZWY = \{[\s\S]*?\n\};/), wytnij(/const rozwinSkroty = .*;/),
-  wytnij(/const tenSamCzlon = [\s\S]*?\n\};/), wytnij(/const kluczBezSsa = .*;/), wytnij(/const odciskKlubu = .*;/),
+  wytnij(/const tenSamCzlon = [\s\S]*?\n\};/), wytnij(/const kluczBezSsa = .*;/), wytnij(/const odciskKlubu = .*;/), wytnij(/const bezKategorii = .*;/),
   wytnij(/const POZIOMY_LNP: [\s\S]*?\n\];/),
-  ...["rozbijNazweKlubu", "klubyToSamo", "wTychRozgrywkach", "poziomGrupy", "dopasujKlubDoNazwy",
+  ...["rozbijNazweKlubu", "klubyToSamo", "klubZListy", "wTychRozgrywkach", "poziomGrupy", "dopasujKlubDoNazwy",
     "przetworzProtokolLnp", "wierszZTabeli", "osiagalneKolejki", "policzMeczeKlubu"].map(funkcja),
 ].join("\n");
 const js = transformSync(kod, { loader: "ts" }).code;
@@ -105,6 +105,39 @@ console.log("\n4. Wcześniej rozliczone mecze z Jagiellonią nie policzą się d
   const api = zbuduj(baza(), {});
   sprawdz("klucz sprzed zmiany nadal rozpoznany",
     api.kluczBezSsa("2026/2027||bialystok-jagiellonia-ssa|D") === `2026/2027|${api.odciskKlubu("Jagiellonia Białystok SSA")}|D`);
+}
+
+console.log("\n5. CLJ U17 — nazwy kart takie, jak stoją w bazie 26.12.2026");
+{
+  // [nazwa na ŁNP, nazwa karty w SBS]
+  const GR1 = [["UKS SMS Łódź"], ["Widzew Łódź SA"], ["ŁKS Łódź S.A.", "ŁKS Łódź S.A. U17"], ["AKS SMS Grot ŁÓDŹ", "AKS SMS Grot Łódź U17"],
+    ["KORONA S.A. Kielce", "KKP KORONA Kielce"], ["Legia Warszawa S.A."], ["Escola Varsovia"], ["Wisła Kraków"], ["Stal Rzeszów S.A."],
+    ["Górnik Łęczna S.A."], ["UKS VARSOVIA"], ["Jagiellonia Białystok SSA"], ["POLONIA WARSZAWA S.A."], ["KS Cracovia SA Kraków"],
+    ["UKS Talent Warszawa"], ["Stomil Olsztyn SA"]];
+  const GR2 = ["ŚLĄSK WROCŁAW", "RKS RAKÓW CZĘSTOCHOWA S.A.", "FASE Szczecin", "Pogoń Szczecin", "MIEDŹ LEGNICA", "GKS GIEKSA KATOWICE S.A.",
+    "GÓRNIK ZABRZE S.A.", "BTS REKORD BIELSKO-BIAŁA", "KKS LECH Poznań", "Lechia Gdańsk", "ZAGŁĘBIE LUBIN", "OKS ODRA OPOLE",
+    "STILON GORZÓW WLKP.", "AP Olimpia Grudziądz", "Gedania Gdańsk", "Arka Gdynia SA"].map((n) => [n]);
+  const karty = (g, liga, p) => g.map(([n, k], i) => ({ id: p + i, name: k || n, league: liga, season: "2026/2027" }));
+  const k1 = karty(GR1, "CLJ U17 gr. I", "a"), k2 = karty(GR2, "CLJ U17 gr. II", "b");
+  const wszystkie = [...kluby.filter((c) => !/U17/.test(c.league)), ...k1, ...k2];
+  for (const [opis, lista] of [["", wszystkie], [" (odwrócona kolejność bazy)", wszystkie.slice().reverse()]]) {
+    const DB = { ...baza(), clubs: lista, klubyWgId: new Map(lista.map((c) => [c.id, c])) };
+    const api = zbuduj(DB, {});
+    for (const [g, p, liga] of [[GR1, "a", "CLJ U17 gr. I"], [GR2, "b", "CLJ U17 gr. II"]]) for (const okno of ["", liga]) {
+      const zle = new Set();
+      g.forEach(([a], i) => g.forEach(([b], j) => { if (i === j) return;
+        const [x, y] = api.przetworzProtokolLnp(protokol(a, b, "5 kolejka, CLJ U-17"), "x", okno).strony;
+        if (x.klub?.id !== p + i) zle.add(a + " → " + (x.klub?.name || "brak")); if (y.klub?.id !== p + j) zle.add(b + " → " + (y.klub?.name || "brak")); }));
+      sprawdz(liga + (okno ? ", otwarta grupa" : ", bez grupy") + opis, !zle.size, [...zle].join(" | "));
+    }
+    const zle = [];
+    [[GR1, "a"], [GR2, "b"]].forEach(([g, p]) => g.forEach((_, i) => {
+      const przebieg = g.filter((__, j) => j !== i).flatMap(([rywal]) => [true, false].map((dom) => ({ rywal, dom })));
+      const d = api.policzMeczeKlubu(p + i, [{ clubId: p + i, matches: 30, przebieg }]);
+      if (d.wgrane !== 30 || d.pozaGrupa) zle.push(g[i][0] + " " + d.wgrane);
+    }));
+    sprawdz("pełny sezon każdego klubu U17 to 30 spotkań" + opis, !zle.length, zle.join(" | "));
+  }
 }
 
 console.log(bledy ? `\n${bledy} BŁĘDÓW` : "\nWszystko przeszło.");
