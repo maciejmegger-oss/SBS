@@ -2536,6 +2536,9 @@ async function loadAllInner(){
     const bezStarych = L.filter((l:any)=>!CLJ_U17_STARE[l] && l !== 'CLJ U17');
     const brakujace = CLJ_U17_NOWE.filter(n=>!bezStarych.includes(n));
     bezStarych.splice(gdzieStare >= 0 ? gdzieStare : bezStarych.length, 0, ...brakujace);
+    // Gr. I przed gr. II — odwrotna kolejność w panelu myliła grupy przy zbieraniu (26.12.2026).
+    const gr1 = bezStarych.indexOf('CLJ U17 gr. I'), gr2 = bezStarych.indexOf('CLJ U17 gr. II');
+    if(gr2 >= 0 && gr2 < gr1){ bezStarych[gr2] = 'CLJ U17 gr. I'; bezStarych[gr1] = 'CLJ U17 gr. II'; }
     if(bezStarych.length !== L.length || bezStarych.some((l:any,i:number)=>l !== L[i])){
       L.length = 0; L.push(...bezStarych);
       try{ await saveSettings(); }catch(e){ console.error('CLJ U17 — zapis listy lig:', e); }
@@ -2765,7 +2768,7 @@ async function saveReports(){
 //
 // role="status" sprawia, że czytnik ekranu przeczyta komunikat, nie przerywając tego, co robi.
 function pokazPotwierdzenie(tekst, rodzaj = 'ok'){
-  document.querySelectorAll('.sbs-toast').forEach(t=>t.remove());
+  document.querySelectorAll('.sbs-toast:not(.sbs-stara-karta)').forEach(t=>t.remove());
   const el = document.createElement('div');
   el.className = 'sbs-toast' + (rodzaj === 'blad' ? ' sbs-toast-blad' : '');
   el.setAttribute('role', 'status');
@@ -2776,6 +2779,19 @@ function pokazPotwierdzenie(tekst, rodzaj = 'ok'){
   setTimeout(()=>{ el.classList.add('sbs-toast-znika'); setTimeout(()=>el.remove(), 400); }, ileMs);
   el.onclick = ()=> el.remove();
 }
+// ZAPIS W INNEJ KARCIE — TA POKAZUJE STARE LICZBY I MUSI TO POWIEDZIEĆ (zgłoszenie 26.12.2026).
+//
+// Zakładka z ŁNP zapisuje protokoły w osobnej karcie SBS. Karta z listą klubów stała dalej z danymi
+// sprzed zapisu, więc „17/9" wyglądało na nieudany zapis, choć baza miała już komplet.
+const kanalKart = typeof BroadcastChannel === 'function' ? new BroadcastChannel('sbs-karty') : null;
+if(kanalKart) kanalKart.onmessage = (e)=>{
+  if(e.data !== 'zapisano-protokoly' || document.querySelector('.sbs-stara-karta')) return;
+  const el = document.createElement('button');
+  el.className = 'sbs-toast sbs-stara-karta';
+  el.textContent = 'W innej karcie zapisano nowe protokoły. Kliknij, żeby odświeżyć liczby.';
+  el.onclick = ()=> location.reload();
+  document.body.appendChild(el);
+};
 // KADRA JEDZIE W TYM SAMYM WIERSZU CO TALENT.
 //
 // Tabela sbs_talents nie ma kolumny na kadrę. Pierwsza naprawa trzymała ją w osobnym wierszu sbs_kv,
@@ -9190,6 +9206,7 @@ function openProtokolMeczuModal(clubId, tekstZZewnatrz, zrodloLnp){
     const ok = await savePlayers();
     pracuje = false;
     if(!ok){ komunikat = ('Nie udało się zapisać.' + powodNieudanegoZapisu()); rysuj(); return; }
+    if(dopisanych || nowych || wKadrzeBezGry) kanalKart?.postMessage('zapisano-protokoly');
     // ADRES GRUPY ZAPAMIĘTUJEMY SAMI. Dotąd każdą grupę trzeba było „nauczyć" ręcznie wklejonym
     // linkiem i działała tylko ta jedna, dla której go wpisano. Skoro protokoły właśnie przyszły
     // z konkretnej strony ŁNP, to jest właśnie ten link — a kluby z protokołu mówią, której grupy
