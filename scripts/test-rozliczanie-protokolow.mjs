@@ -16,17 +16,13 @@ const sprawdz = (opis, warunek, dodatek = "") => {
   if (!warunek) bledy++;
 };
 
-// Regułę odtwarzamy dokładnie tak, jak stoi w kodzie — zmiana po jednej stronie ma wywalić test.
+// Regułę bierzemy wprost z kodu — zapis i podgląd wołają tę samą funkcję.
 const importNorm = (s) => String(s || "").toLowerCase().replace(/[^a-ząćęłńóśźż0-9]/g, "");
 const odciskKlubu = (s) => importNorm(s);
-const czyRozliczony = (p, klub, rywal, uSiebie, kluczZWklejki) => {
-  const sezonKlubuTeraz = String((klub && klub.season) || "");
-  const kluczWlasny = `${sezonKlubuTeraz}|${odciskKlubu(rywal)}|${uSiebie ? "D" : "W"}`;
-  const rozliczone = p.rozliczoneMecze || [];
-  return rozliczone.includes(kluczZWklejki) || rozliczone.includes(kluczWlasny)
-    || (String(p.przebiegSezon || "") === sezonKlubuTeraz
-        && (p.przebieg || []).some((x) => !x.mecz && importNorm(x.rywal || "") === importNorm(rywal) && !!x.dom === uSiebie));
-};
+const kluczBezSsa = (k) => String(k || "");
+const cialo = zrodlo.replace(/\r\n/g, "\n").match(/function meczJuzNaKarcie\([^\n]*\{\n[\s\S]*?\n\}/)[0];
+const meczJuzNaKarcie = new Function("importNorm", "odciskKlubu", "kluczBezSsa", cialo + "; return meczJuzNaKarcie;")(importNorm, odciskKlubu, kluczBezSsa);
+const czyRozliczony = (p, klub, rywal, uSiebie, kluczZWklejki) => meczJuzNaKarcie(p, kluczZWklejki, String(klub.season || ""), rywal, uSiebie);
 
 const KLUB = { season: "2026/2027" };
 
@@ -73,12 +69,9 @@ console.log("\n3. Stare wpisy bez klucza (importy sprzed tej zmiany)");
 
 console.log("\n4. To samo w kodzie — zapis i podgląd muszą liczyć tak samo");
 sprawdz("klucz własny przy zapisie", /const kluczWlasny = `\$\{sezonKlubuTeraz\}\|\$\{odciskKlubu\(rywal\)\}\|\$\{uSiebie \? 'D' : 'W'\}`;/.test(zrodlo));
-sprawdz("klucz własny w podglądzie", /const kluczWlasnyPodgladu = `\$\{sezonTegoKlubu\}\|\$\{odciskKlubu\(rywalStrony\)\}\|\$\{uSiebieStrona \? 'D' : 'W'\}`;/.test(zrodlo));
 sprawdz("oba klucze zapisywane przy rozliczeniu", /p\.rozliczoneMecze = \[\.\.\.rozliczone, protokol\.klucz, kluczWlasny\];/.test(zrodlo));
-sprawdz("wpisy bez klucza tylko z tego sezonu (zapis)",
-  /String\(p\.przebiegSezon \|\| ''\) === sezonKlubuTeraz\s*\n\s*&& \(p\.przebieg\|\|\[\]\)\.some\(x=> !x\.mecz/.test(zrodlo));
-sprawdz("wpisy bez klucza tylko z tego sezonu (podgląd)",
-  /String\(zawodnik\.przebiegSezon \|\| ''\) === sezonTegoKlubu\s*\n\s*&& \(zawodnik\.przebieg\|\|\[\]\)\.some\(x=> !x\.mecz/.test(zrodlo));
+sprawdz("zapis korzysta ze wspólnej reguły", /if\(meczJuzNaKarcie\(p, protokol\.klucz, sezonKlubuTeraz, rywal, uSiebie\)\)/.test(zrodlo));
+sprawdz("podgląd korzysta ze wspólnej reguły", /meczJuzNaKarcie\(zawodnik, klucz, sezonTegoKlubu, rywalStrony, uSiebieStrona\)/.test(zrodlo));
 sprawdz("napisane, skąd się wzięła ta poprawka", /zaktualizowałem dane 4 ligi, ale nie wgrało/.test(zrodlo));
 
 console.log(bledy ? `\n${bledy} BŁĘDÓW` : "\nWszystko przeszło.");

@@ -2792,6 +2792,31 @@ if(kanalKart) kanalKart.onmessage = (e)=>{
   el.onclick = ()=> location.reload();
   document.body.appendChild(el);
 };
+// ZANIM KARTA POLICZY I ZAPISZE DOROBEK, POZNAJE TO, CO ZAPISAŁY INNE KARTY.
+//
+// Kartę zawodnika podmieniamy W MIEJSCU: okno protokołów trzyma już wskaźniki na te obiekty.
+async function dociagnijZawodnikow(){
+  const { zmienione, usuniete } = await storage.dociagnijZmiany('scouting:players');
+  if(!zmienione.length && !usuniete.length) return;
+  const wg = new Map(DB.players.map((p:any)=>[String(p.id), p]));
+  zmienione.forEach((z:any)=>{
+    const p:any = wg.get(String(z.id));
+    if(!p){ DB.players.push(z); return; }
+    Object.keys(p).forEach(k=>{ if(!(k in z)) delete p[k]; });
+    Object.assign(p, z);
+  });
+  if(usuniete.length){
+    const nieMa = new Set(usuniete);
+    DB.players = DB.players.filter((p:any)=>!nieMa.has(String(p.id)));
+  }
+  indeksSzukania = null;
+  odswiezIndeksy();
+}
+// Jeden zapis protokołów naraz we WSZYSTKICH kartach: druga czeka, a potem dociąga to, co weszło.
+function naZmianeZKartami(praca){
+  const zamki = (navigator as any).locks;
+  return zamki ? zamki.request('sbs-zapis-protokolow', praca) : praca();
+}
 // KADRA JEDZIE W TYM SAMYM WIERSZU CO TALENT.
 //
 // Tabela sbs_talents nie ma kolumny na kadrę. Pierwsza naprawa trzymała ją w osobnym wierszu sbs_kv,
@@ -8044,7 +8069,7 @@ function viewClubs(){
         // NIE WYKRZYKNIK. Nadmiar nie jest usterką: 90minut sumuje zawodnikowi wszystkie
         // rozgrywki, więc klub grający w Pucharze Polski ZAWSZE będzie miał w kartotekach więcej
         // meczów niż w tabeli ligowej. Czerwony znak kazał to zgłaszać jako błąd, którego nie ma.
-        + (d.zawyzone ? ` <span class="meta" style="font-size:11px;" title="${/^CLJ /.test(c.league||'') ? `Mamy o ${d.zawyzone} więcej niż pobrana tabela — pobierz ją na nowo` : `Poza ligą doliczone ${d.zawyzone} — puchar i sparingi, które 90minut sumuje razem z ligą`}">+${d.zawyzone}</span>` : '');
+        + (d.zawyzone ? ` <span class="meta" style="font-size:11px;" title="${/^CLJ /.test(c.league||'') ? `Mamy o ${d.zawyzone} więcej niż pobrana tabela — pobierz ją na nowo` : `O ${d.zawyzone} więcej niż w tabeli — puchar i sparingi albo mecz policzony dwa razy (wtedy nad listą jest przycisk „🧹 Mecze policzone dwa razy")`}">+${d.zawyzone}</span>` : '');
     return `<tr style="cursor:pointer;" data-action="view-club" data-id="${c.id}">
       <td onclick="event.stopPropagation()">
         <label for="quick-crest-${c.id}" style="cursor:pointer;display:inline-flex;" title="Kliknij, aby wgrać/zmienić herb">${crestImg(clubCrest(c.id), null, c.name)}</label>
@@ -8283,6 +8308,7 @@ function viewClubs(){
       <button class="gold" data-action="pozycje-ze-skladow-tm"
         title="Czyta całe składy z Transfermarktu i nadpisuje pozycje precyzyjnymi: lewy/prawy obrońca, lewe/prawe skrzydło, środkowy napastnik">⚑ Precyzyjne pozycje: Ekstraklasa – II liga</button>
       <button class="secondary" data-action="pobierz-tabele" title="Pobiera z 90minut tabele Ekstraklasy, I, II i III ligi — układ, punkty i liczbę rozegranych kolejek">⭳ Tabele z 90minut</button>
+      ${/^I[IV]* liga|^Ekstraklasa/.test(clubBrowse.group||'') && !czyKlient() && podwojneMecze(clubBrowse.group).length ? '<button class="secondary" data-action="obce-mecze" title="Pokazuje mecze zapisane na karcie zawodnika dwa razy. Nic nie znika, dopóki nie potwierdzisz.">🧹 Mecze policzone dwa razy</button>' : ''}
       ${/^CLJ /.test(clubBrowse.group||'') && !czyKlient() ? '<button class="secondary" data-action="obce-mecze" title="Pokazuje mecze U-15, U-17 albo U-19 zapisane w złej kategorii. Nic nie znika, dopóki nie potwierdzisz.">🧹 Mecze z innej kategorii</button>' : ''}
       <button class="secondary" data-action="merge-duplicates" title="Znajdź kluby wpisane dwa razy pod różnymi nazwami i połącz je w jeden">🧹 Scal duplikaty</button>
       ${list.some(c=>!clubCrest(c.id)) ? `<button class="secondary" data-action="herby-z-pierwszych" title="Skopiuj herby z kartotek seniorskich tych samych klubów">🛡️ Herby z pierwszych drużyn (${list.filter(c=>!clubCrest(c.id)).length})</button>` : ''}
@@ -8451,6 +8477,7 @@ function openProtokolMeczuModal(clubId, tekstZZewnatrz, zrodloLnp){
   // ale komunikat o nich zastepowalo potem „Zapisano N meczow…" — informacja o dwudziestu
   // dopisanych zawodnikach migala przez ulamek sekundy i znikala.
   let komunikatKadrOstatni = '';
+  let zapisKadr: Promise<any> = Promise.resolve();
   // Roczniki z bloku „### ROCZNIKI" — klucz to znormalizowane imię i nazwisko, wartość to rok.
   let rocznikiZWklejki: Record<string,{rok?:string, pozycja?:string}> = {};
   const kluczRocznika = (s)=> String(s||'').split(/\s+/).map(importNorm).filter(Boolean).sort().join(' ');
@@ -8478,7 +8505,8 @@ function openProtokolMeczuModal(clubId, tekstZZewnatrz, zrodloLnp){
   const juzRozliczone = (zakres)=>{
     const klucze = new Set();
     const idy = new Set(zakres.kluby.map(c=>c.id));
-    DB.players.filter(p=>idy.has(p.clubId)).forEach(p=>(p.rozliczoneMecze||[]).forEach(k=>klucze.add(k)));
+    // Każdy mecz zostawia też klucz własny (sezon, rywal, strona) — liczone razem dawały 245 „meczów" przy 162.
+    DB.players.filter(p=>idy.has(p.clubId)).forEach(p=>(p.rozliczoneMecze||[]).forEach(k=>{ if(/^lnp[#|]/.test(k)) klucze.add(k); }));
     return klucze.size;
   };
 
@@ -8991,7 +9019,7 @@ function openProtokolMeczuModal(clubId, tekstZZewnatrz, zrodloLnp){
         });
         opisyKlubow.push(`${klubKadry.name} +${doTegoKlubu}`);
       });
-      if(nowychZKadry || uzupelnionych) void savePlayers();
+      if(nowychZKadry || uzupelnionych) zapisKadr = savePlayers();
       komunikatKadr = `Kadry z ŁNP (${kadryZWklejki.length}): dopisałem ${nowychZKadry} zawodników, `
         + `w kartotece już było ${jużByłoWKartotece}`
         + (uzupelnionych ? `, uzupełniłem rocznik lub pozycję u ${uzupelnionych}` : '')
@@ -9067,7 +9095,12 @@ function openProtokolMeczuModal(clubId, tekstZZewnatrz, zrodloLnp){
     zapisProtokolowTrwa = true;
     pracuje = true; komunikat = ''; rysuj();
     try{
-      await zapiszWewnetrznie();
+      await naZmianeZKartami(async ()=>{
+        await zapisKadr;
+        try{ await dociagnijZawodnikow(); }
+        catch(e){ throw new Error('nie mogę sprawdzić, co jest już w bazie (' + (e && (e as Error).message || e) + '). Spróbuj ponownie'); }
+        await zapiszWewnetrznie();
+      });
     }catch(e){
       // BEZ TEGO ZAPIS WISIAŁ W MILCZENIU. Cała ta funkcja przelicza dziesiątki zawodników
       // z kilku protokołów naraz; wystarczył jeden nieprzewidziany kształt danych, żeby rzuciła
@@ -9088,6 +9121,7 @@ function openProtokolMeczuModal(clubId, tekstZZewnatrz, zrodloLnp){
     let dopisanych = 0, nowych = 0, meczow = 0, rocznikow = 0, powtorzonych = 0, wKadrzeBezGry = 0, pozycji = 0;
     const powtorzoneMecze = new Set();
     const dzis = dzisiaj();
+    const wKartotece = new Set(DB.players);
     wynik.forEach(protokol=>{
     meczow++;
     protokol.strony.forEach(s=>{
@@ -9096,7 +9130,8 @@ function openProtokolMeczuModal(clubId, tekstZZewnatrz, zrodloLnp){
         // Zawodnika szukamy PONOWNIE, przy zapisie. Rozpoznanie policzyło go przed dopisaniem
         // kogokolwiek, więc przy kilku protokołach naraz ten sam człowiek zakładany byłby drugi
         // raz — raz z pierwszego meczu, raz z drugiego.
-        let p = w.zawodnik || DB.players.find(x=> x.clubId === s.klub.id
+        // Karta wskazana przy rozpoznaniu mogła zostać w międzyczasie scalona albo usunięta.
+        let p = (wKartotece.has(w.zawodnik) && w.zawodnik) || DB.players.find(x=> x.clubId === s.klub.id
           && importNorm((x.firstName||'')+(x.lastName||'')) === importNorm(w.firstName+w.lastName));
         // CAŁY SKŁAD MECZOWY, NIE TYLKO GRAJĄCY. Rezerwowy, który nie wszedł, też należy do kadry —
         // a w większości klubów kartoteki są jeszcze puste, więc każdy protokół to okazja, żeby ją
@@ -9175,12 +9210,7 @@ function openProtokolMeczuModal(clubId, tekstZZewnatrz, zrodloLnp){
         const sezonKlubuTeraz = String((klub && klub.season) || '');
         const kluczWlasny = `${sezonKlubuTeraz}|${odciskKlubu(rywal)}|${uSiebie ? 'D' : 'W'}`;
         const rozliczone = p.rozliczoneMecze || [];
-        const juzRozliczony = rozliczone.includes(protokol.klucz) || rozliczone.some(k=> kluczBezSsa(k) === kluczWlasny)
-          // Wpisy sprzed kluczy (stare importy) rozpoznajemy po rywalu i stronie — ale tylko
-          // wtedy, gdy pochodzą z TEGO sezonu.
-          || (String(p.przebiegSezon || '') === sezonKlubuTeraz
-              && (p.przebieg||[]).some(x=> !x.mecz && importNorm(x.rywal||'') === importNorm(rywal) && !!x.dom === uSiebie));
-        if(juzRozliczony){ powtorzonych++; powtorzoneMecze.add(`${s.nazwa} — ${rywal}`); return; }
+        if(meczJuzNaKarcie(p, protokol.klucz, sezonKlubuTeraz, rywal, uSiebie)){ powtorzonych++; powtorzoneMecze.add(`${s.nazwa} — ${rywal}`); return; }
         p.matches = (p.matches || 0) + 1;
         p.minutes = (p.minutes || 0) + w.minutyGry;
         // GOLE I KARTKI Z IKON PRZY MINUTACH. Doliczamy je tak samo jak mecze — raz na protokół,
@@ -16416,6 +16446,37 @@ function obceMeczeCLJ(liga){
   });
   return [...mecze.values()].sort((a,b)=> String(a.klub.name).localeCompare(String(b.klub.name),'pl') || a.rywal.localeCompare(b.rywal,'pl'));
 }
+// MECZE POLICZONE DWA RAZY NA TEJ SAMEJ KARCIE (nadwyżki „+1" w IV lidze, 26.12.2026).
+//
+// Kopia to stary wpis „lnp|…" przy meczu z tym samym rywalem, tą samą stroną boiska i TYLOMA SAMYMI
+// minutami. Zostaje wpis z identyfikatorem ŁNP. Dwóch różnych identyfikatorów nie ruszamy nigdy: to dwa mecze.
+function podwojneMecze(liga){
+  const kluby = new Map(DB.clubs.filter(c=>c.league === liga).map(c=>[c.id, c]));
+  const mecze = new Map();
+  DB.players.forEach(p=>{
+    const klub: any = kluby.get(p.clubId);
+    if(!klub) return;
+    const sezon = String(p.przebiegSezon||'').trim();
+    if(sezon && klub.season && sezon !== String(klub.season).trim()) return;
+    const grupy = new Map();
+    (p.przebieg||[]).forEach(x=>{
+      if(!(x.minuty > 0) || !/^lnp[#|]/.test(String(x.mecz||'')) || !rozbijNazweKlubu(String(x.rywal||'')).rdzen.length) return;
+      const k = [klub.id, odciskKlubu(x.rywal), x.dom ? 'D' : 'W'].join('#');
+      const g = k + '#' + x.minuty;
+      if(!grupy.has(g)) grupy.set(g, { k, wpisy: [] });
+      grupy.get(g).wpisy.push(x);
+    });
+    grupy.forEach(({ k, wpisy })=>{
+      const wazny = wpisy.find(x=>/^lnp#/.test(x.mecz)) || wpisy[0];
+      wpisy.filter(x=> x !== wazny && /^lnp\|/.test(x.mecz)).forEach(x=>{
+        if(!mecze.has(k)) mecze.set(k, { klucz: k, klub, mecz: String(wazny.mecz), rywal: String(x.rywal||''), dom: !!x.dom,
+          data: '', wlasciwa: '', doUsuniecia: [], zostaja: [] });
+        mecze.get(k).doUsuniecia.push({ p, x });
+      });
+    });
+  });
+  return [...mecze.values()].sort((a,b)=> String(a.klub.name).localeCompare(String(b.klub.name),'pl') || a.rywal.localeCompare(b.rywal,'pl'));
+}
 // Zdejmuje jeden mecz z kartoteki i odejmuje go z sum. Znika też znacznik „już rozliczone", bo inaczej
 // prawdziwy mecz z tym rywalem, rozegrany wiosną, zostałby odrzucony jako powtórka.
 function zdejmijMeczZKarty(p, wpis){
@@ -16443,14 +16504,16 @@ function openObceMeczeModal(liga){
   overlay.className = 'modal-overlay';
   let etap = 'pobiera', komunikat = '', mecze = [], przed = [];
   const wybrane = new Set();
+  const podwojne = !/^CLJ /.test(liga);   // poza CLJ okno szuka meczów policzonych dwa razy
   const kto = (p)=> `${p.lastName || ''} ${p.firstName || ''}`.trim();
   const lista = (w)=> w.map(({p, x})=> `${kto(p)} (${x.minuty > 0 ? x.minuty + '′' : 'ławka'})`).join(', ');
   const POLA = ['przebieg','rozliczoneMecze','matches','minutes','goals','yellowCards','redCards','statsUpdatedAt'];
   const zdjecie = (p)=> ({ p, pola: Object.fromEntries(POLA.map(k=>[k, p[k]])) });
   const przywroc = (z)=> z.forEach(({p, pola})=> POLA.forEach(k=>{ if(pola[k] === undefined) delete p[k]; else p[k] = pola[k]; }));
+  const szukaj = ()=> podwojne ? podwojneMecze(liga) : obceMeczeCLJ(liga);
   const wczytaj = ()=>{
     odswiezIndeksy();
-    mecze = obceMeczeCLJ(liga);
+    mecze = szukaj();
     wybrane.clear();
     mecze.forEach(m=>{ if(m.doUsuniecia.length) wybrane.add(m.klucz); });
   };
@@ -16460,15 +16523,15 @@ function openObceMeczeModal(liga){
     const id = (m)=> (m.mecz.match(/^lnp#([0-9a-f-]{20,})$/i) || [])[1];
     const opis = (m)=> `<strong>${esc(m.klub.name)}</strong> – ${esc(m.rywal)} (${m.dom ? 'u siebie' : 'na wyjeździe'})
       ${id(m) ? ` <a href="https://www.laczynaspilka.pl/rozgrywki/mecz/${esc(id(m))}" target="_blank" rel="noopener">protokół ŁNP ↗</a>` : ''}
-      <div class="note">${m.data ? `W tej grupie ten mecz odbędzie się dopiero ${esc(m.data)}.` : 'Ten rywal nie gra w tej grupie.'}${m.wlasciwa ? ` Właściwe miejsce: ${esc(m.wlasciwa)}.` : ''}</div>`;
+      <div class="note">${podwojne ? 'Mecz zostaje na karcie raz, znika tylko powtórzony wpis.' : m.data ? `W tej grupie ten mecz odbędzie się dopiero ${esc(m.data)}.` : 'Ten rywal nie gra w tej grupie.'}${m.wlasciwa ? ` Właściwe miejsce: ${esc(m.wlasciwa)}.` : ''}</div>`;
     overlay.innerHTML = `<div class="modal" style="max-width:760px;" role="dialog" aria-modal="true" aria-labelledby="obce-tytul">
-      <h3 id="obce-tytul">Mecze z innej kategorii: ${esc(liga)}</h3>
+      <h3 id="obce-tytul">${podwojne ? 'Mecze policzone dwa razy' : 'Mecze z innej kategorii'}: ${esc(liga)}</h3>
       ${komunikat ? `<p role="status"><strong>${esc(komunikat)}</strong></p>` : ''}
-      ${etap === 'pobiera' ? '<p role="status">Pobieram terminarz z 90minut…</p>' : ''}
+      ${etap === 'pobiera' ? `<p role="status">${podwojne ? 'Pobieram najnowsze karty zawodników…' : 'Pobieram terminarz z 90minut…'}</p>` : ''}
       ${etap === 'zapisuje' ? '<p role="status">Zapisuję…</p>' : ''}
-      ${etap === 'lista' && !mecze.length ? '<p>Nie ma tu żadnego meczu z innej kategorii.</p>' : ''}
-      ${etap === 'lista' && pewne.length ? `<p>Te mecze są zapisane podwójnie: tutaj i na karcie tego samego zawodnika we właściwej drużynie.
-          Usunięcie zdejmuje tylko kopię z tej grupy. Odznacz mecz, który ma zostać.</p>
+      ${etap === 'lista' && !mecze.length ? `<p>${podwojne ? 'Żaden mecz nie jest tu policzony dwa razy.' : 'Nie ma tu żadnego meczu z innej kategorii.'}</p>` : ''}
+      ${etap === 'lista' && pewne.length ? `<p>${podwojne ? 'Te mecze są na kartach zawodników dwa razy, z tymi samymi minutami. Usunięcie zdejmuje powtórkę i odejmuje ją od meczów, minut, goli i kartek. Odznacz mecz, którego nie chcesz ruszać.'
+          : 'Te mecze są zapisane podwójnie: tutaj i na karcie tego samego zawodnika we właściwej drużynie. Usunięcie zdejmuje tylko kopię z tej grupy. Odznacz mecz, który ma zostać.'}</p>
         ${pewne.map(m=>`<div class="obs-item"><label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer;">
           <input type="checkbox" data-obcy="${esc(m.klucz)}" ${wybrane.has(m.klucz) ? 'checked' : ''} style="width:auto;margin-top:3px;"><span>${opis(m)}</span></label>
           <details><summary>Zawodnicy: ${m.doUsuniecia.length}</summary><div class="note">${esc(lista(m.doUsuniecia))}</div></details>
@@ -16488,22 +16551,28 @@ function openObceMeczeModal(liga){
       rysuj();
     });
     klik('zamknij', ()=>{ overlay.remove(); render(); });
-    klik('usun', ()=>{ void usun(); });
+    klik('usun', ()=>{ void naZmianeZKartami(usun); });
     klik('cofnij', ()=>{ void cofnij(); });
   }
   async function usun(){
-    const wpisy = mecze.filter(m=>wybrane.has(m.klucz)).flatMap(m=>m.doUsuniecia);
+    if(!wybrane.size || etap !== 'lista') return;
+    etap = 'zapisuje'; komunikat = ''; rysuj();
+    // W innej karcie mógł właśnie dojść zapis. Bez dociągnięcia usunięcie cofnęłoby go, a po dociągnięciu
+    // wpisy na kartach są nowymi obiektami, więc listę liczymy od nowa i bierzemy tylko zaznaczone mecze.
+    try{ await dociagnijZawodnikow(); }
+    catch(e){ etap = 'lista'; komunikat = 'Nic nie usunięto: nie udało się pobrać najnowszych danych z bazy. Spróbuj ponownie za chwilę.'; rysuj(); return; }
+    odswiezIndeksy();
+    const wpisy = szukaj().filter(m=>wybrane.has(m.klucz)).flatMap(m=>m.doUsuniecia);
     const zawodnicy = [...new Set(wpisy.map(w=>w.p))];
-    if(!zawodnicy.length || etap !== 'lista') return;
+    if(!zawodnicy.length){ wczytaj(); etap = 'lista'; komunikat = 'Tych wpisów już nie ma na kartach.'; rysuj(); return; }
     // Plik z pełnymi kartami sprzed zmiany. Pole nie nazywa się „players", żeby wczytywanie kopii
     // całej bazy nie przyjęło go za komplet i nie zastąpiło nim wszystkich zawodników.
-    const url = URL.createObjectURL(new Blob([JSON.stringify({ _opis: 'Karty zawodników przed usunięciem meczów z innej kategorii', liga,
+    const url = URL.createObjectURL(new Blob([JSON.stringify({ _opis: podwojne ? 'Karty zawodników przed usunięciem meczów policzonych dwa razy' : 'Karty zawodników przed usunięciem meczów z innej kategorii', liga,
       _data: new Date().toISOString(), zawodnicyPrzedZmiana: zawodnicy })], {type:'application/json'}));
     const a = document.createElement('a');
     a.href = url; a.download = `sbs_mecze_przed_usunieciem_${dzisiaj()}.json`;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(()=>URL.revokeObjectURL(url), 2000);
-    etap = 'zapisuje'; komunikat = ''; rysuj();
     const kopia = zawodnicy.map(zdjecie);
     wpisy.forEach(({p, x})=> zdejmijMeczZKarty(p, x));
     const ok = await savePlayersSome(zawodnicy);
@@ -16532,8 +16601,9 @@ function openObceMeczeModal(liga){
     if(/^CLJ U1[79]/.test(liga) && (!tab || !tab.doRozegrania || Date.now() - Date.parse(tab.pobrano || '') > 12 * 36e5)){
       try{ await pobierzTabeleLig(true); }catch(e){ komunikat = 'Nie udało się pobrać terminarza: ' + String((e && (e as Error).message) || e); }
     }
+    try{ await dociagnijZawodnikow(); }catch(e){ komunikat = 'Nie udało się pobrać najnowszych danych z bazy, odśwież stronę przed usuwaniem.'; }
     wczytaj();
-    if(!przyszleMeczeCLJ(liga)) komunikat = (komunikat ? komunikat + ' ' : '') + 'Bez terminarza tej grupy pokazuję tylko mecze z rywalami spoza niej.';
+    if(!podwojne && !przyszleMeczeCLJ(liga)) komunikat = (komunikat ? komunikat + ' ' : '') + 'Bez terminarza tej grupy pokazuję tylko mecze z rywalami spoza niej.';
     etap = 'lista'; rysuj();
   })();
 }
@@ -24319,6 +24389,19 @@ const tenSamCzlon = (x, y)=>{
 // rywala. Bez zdjęcia go mecz z Jagiellonią policzyłby się przy ponownym wklejeniu drugi raz.
 const kluczBezSsa = (k)=> String(k||'').replace(/-ssa(?=[-|]|$)/, '');
 const odciskKlubu = (nazwa)=>{ const b = rozbijNazweKlubu(nazwa); return b.numer + '|' + b.rdzen.slice().sort().join('-'); };
+// CZY TEN MECZ JUŻ JEST NA KARCIE — jedna reguła dla podglądu i dla zapisu.
+//
+// Klucz protokołu zmienił się jesienią z „lnp|drużyny|data" na „lnp#id", więc ten sam mecz zebrany po
+// zmianie wchodził drugi raz: 26.12.2026 cała IV liga dolnośląska miała „+1", a minuty były podwojone.
+// Stary wpis z minutami rozpoznajemy więc po sezonie, rywalu i stronie boiska.
+function meczJuzNaKarcie(p, klucz, sezon, rywal, uSiebie){
+  const odcisk = odciskKlubu(rywal), wlasny = `${sezon}|${odcisk}|${uSiebie ? 'D' : 'W'}`;
+  const rozliczone = p.rozliczoneMecze || [];
+  return rozliczone.includes(klucz) || rozliczone.some(k=> kluczBezSsa(k) === wlasny)
+    || (String(p.przebiegSezon || '') === sezon && (p.przebieg||[]).some(x=> !!x.dom === uSiebie
+        && (x.mecz ? /^lnp\|/.test(x.mecz) && x.minuty > 0 && odciskKlubu(x.rywal||'') === odcisk
+                   : importNorm(x.rywal||'') === importNorm(rywal))));
+}
 // KATEGORIA WIEKOWA W NAZWIE KARTY NIE JEST CZĘŚCIĄ NAZWY KLUBU (zgłoszenie 26.12.2026, CLJ U17).
 //
 // ŁNP pisze „ŁKS Łódź S.A.", karta nazywa się „ŁKS Łódź S.A. U17". Z ŁKS-u po zdjęciu skrótów zostaje
@@ -24793,13 +24876,7 @@ function przetworzProtokolLnp(rawText, adresMeczu, grupaOkna){
       // bywa inny przy każdym zebraniu, więc obok niego patrzymy na klucz własny: sezon, rywal
       // i strona boiska. Sezon w kluczu sprawia, że mecz z poprzedniego roku nie blokuje nowego.
       const sezonTegoKlubu = String((klub && klub.season) || '');
-      const kluczWlasnyPodgladu = `${sezonTegoKlubu}|${odciskKlubu(rywalStrony)}|${uSiebieStrona ? 'D' : 'W'}`;
-      const juzPoliczony = !!zawodnik && (
-        (zawodnik.rozliczoneMecze||[]).includes(klucz)
-        || (zawodnik.rozliczoneMecze||[]).some(k=> kluczBezSsa(k) === kluczWlasnyPodgladu)
-        || (String(zawodnik.przebiegSezon || '') === sezonTegoKlubu
-            && (zawodnik.przebieg||[]).some(x=> !x.mecz && importNorm(x.rywal||'') === importNorm(rywalStrony) && !!x.dom === uSiebieStrona))
-      );
+      const juzPoliczony = !!zawodnik && meczJuzNaKarcie(zawodnik, klucz, sezonTegoKlubu, rywalStrony, uSiebieStrona);
       // Gole i kartki wiążemy z zawodnikiem po nazwisku — wiersz zdarzenia niesie tekst całego
       // wiersza z protokołu, więc nazwisko w nim stoi. Sprawdzamy oba człony, bo wiersz bywa
       // zapisany „Kowalski Jan" albo „Jan Kowalski".

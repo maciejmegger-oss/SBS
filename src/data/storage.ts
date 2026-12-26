@@ -227,6 +227,13 @@ function liftExt(table: string, obj: Record<string, unknown>): void {
 // (trzeba go zapisać). Patrz komentarz w setCollection.
 const loadedIds: Record<string, Set<string>> = {};
 
+// Do kiedy TA KARTA zna stan tabeli i z jakiej chwili ma poszczególne wiersze — dla dociagnijZmiany.
+const stanNa: Record<string, string> = {};
+const czasyWierszy: Record<string, Map<string, number>> = {};
+const zanotujCzas = (table: string, id: unknown, kiedy: unknown): void => {
+  (czasyWierszy[table] ||= new Map()).set(String(id), Date.parse(String(kiedy || "")) || 0);
+};
+
 // ZAPISUJEMY TO, CO SIĘ ZMIENIŁO — NIE CAŁĄ KOLEKCJĘ.
 //
 // Zgłoszenie (18.10.2026): „wiesza się, nie reaguje, próbuję zrobić obserwację i nie chce
@@ -427,6 +434,8 @@ async function getCollection(table: string): Promise<string> {
     const objs = przemapuj(table, wiersze);
     loadedIds[table] = new Set(objs.map((o) => String(o.id)));
     zapamietajOdciski(table, objs);
+    stanNa[table] = najnowszaZmiana(wiersze);
+    wiersze.forEach((w) => zanotujCzas(table, w.id, w.updated_at));
     await zapiszPamiec(table, { wersja: WERSJA_PAMIECI, odKiedy: najnowszaZmiana(wiersze), obiekty: objs });
     return JSON.stringify(objs);
   }
@@ -471,6 +480,8 @@ async function getCollection(table: string): Promise<string> {
   const objs = [...wgId.values()];
   loadedIds[table] = new Set(objs.map((o) => String(o.id)));
   zapamietajOdciski(table, objs);
+  stanNa[table] = najnowszaZmiana(zmienione) || zapamietane.odKiedy;
+  zmienione.forEach((w) => zanotujCzas(table, w.id, w.updated_at));
 
   // PRZEPISUJEMY PAMIĘĆ TYLKO WTEDY, GDY JEST CO PRZEPISAĆ.
   //
@@ -484,6 +495,54 @@ async function getCollection(table: string): Promise<string> {
   }
   if (zmienione.length) console.info(`${table}: dociągnięto ${zmienione.length} zmienionych wierszy`);
   return JSON.stringify(objs);
+}
+
+// CO ZMIENIŁO SIĘ W BAZIE, ODKĄD TA KARTA JĄ WCZYTAŁA (zgłoszenie 26.12.2026).
+//
+// Dwie karty z tą samą bazą nie wiedzą o sobie. Zapis protokołów w starej karcie zakładał drugi raz
+// zawodników założonych już w nowej i nadpisywał ich dorobek migawką sprzed zapisu. Najpierw pytamy
+// o same identyfikatory i czasy, a pełne wiersze bierzemy tylko dla tych, których ta karta nie zna.
+const ZAPAS_ZEGARA_MS = 10 * 60 * 1000;   // `updated_at` ustawia przeglądarka, a zegary się różnią
+async function dociagnijZmiany(table: string): Promise<{ zmienione: Record<string, unknown>[]; usuniete: string[] }> {
+  if (!stanNa[table]) return { zmienione: [], usuniete: [] };
+  const od = new Date(Date.parse(stanNa[table]) - ZAPAS_ZEGARA_MS).toISOString();
+  const PAGE = 1000;
+  const naglowki: { id: string; updated_at: string }[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await sb.from(table).select("id,updated_at").gt("updated_at", od).order("id").range(from, from + PAGE - 1);
+    if (error) throw new Error(error.message);
+    naglowki.push(...((data || []) as { id: string; updated_at: string }[]));
+    if ((data || []).length < PAGE) break;
+  }
+  const znane = czasyWierszy[table];
+  const obce = naglowki.filter((n) => !znane || znane.get(String(n.id)) !== Date.parse(n.updated_at)).map((n) => String(n.id));
+  const wiersze: Record<string, unknown>[] = [];
+  for (let i = 0; i < obce.length; i += 100) {
+    const { data, error } = await sb.from(table).select("*").in("id", obce.slice(i, i + 100));
+    if (error) throw new Error(error.message);
+    wiersze.push(...(data || []));
+  }
+  const naSerwerze = await fetchServerIds(table);
+  // Pusta lista to odmowa dostępu, nie pusta tabela — patrz getCollection.
+  if (!naSerwerze.size) throw new Error("baza nie oddała listy rekordów");
+  // Lista idzie stronami bez ustalonej kolejności i potrafi zgubić wiersz, więc brakujące sprawdzamy wprost.
+  const brakujace = [...(loadedIds[table] || [])].filter((id) => !naSerwerze.has(id));
+  const saJednak = new Set<string>();
+  for (let i = 0; i < brakujace.length; i += 100) {
+    const { data, error } = await sb.from(table).select("id").in("id", brakujace.slice(i, i + 100));
+    if (error) throw new Error(error.message);
+    (data || []).forEach((r) => saJednak.add(String(r.id)));
+  }
+  const usuniete = brakujace.filter((id) => !saJednak.has(id));
+
+  wiersze.forEach((w) => zanotujCzas(table, w.id, w.updated_at));
+  const objs = przemapuj(table, wiersze);
+  for (const o of objs) {
+    loadedIds[table]?.add(String(o.id));
+    odciski[table]?.set(String(o.id), odcisk(o));
+  }
+  await odswiezWPamieci(table, ...objs);
+  return { zmienione: objs, usuniete };
 }
 
 async function setCollection(table: string, jsonValue: string): Promise<void> {
@@ -568,7 +627,7 @@ async function upsertWsadami(table: string, items: Record<string, unknown>[]): P
     // PostgREST z cache schematu "Could not find the 'Y' column of 'X'") — sprawdzamy oba.
     for (;;) {
       const { error } = await sb.from(table).upsert(chunk, { onConflict: "id" });
-      if (!error) return;
+      if (!error) { chunk.forEach((r) => zanotujCzas(table, r.id, teraz)); return; }
       const missing =
         error.message.match(/column [\w".]*\.(\w+) does not exist/) ||
         error.message.match(/Could not find the '(\w+)' column/);
@@ -686,6 +745,13 @@ export const storage = {
     return { key, value, shared };
   },
 
+  /** Wiersze zmienione i usunięte poza tą kartą, odkąd wczytała kolekcję. */
+  async dociagnijZmiany(key: string) {
+    const table = COLLECTION_TABLES[key];
+    if (!table) throw new Error("dociagnijZmiany obsługuje tylko kolekcje tabelowe, nie " + key);
+    return dociagnijZmiany(table);
+  },
+
   // ZAPIS POJEDYNCZEGO REKORDU.
   //
   // set() wysyła CAŁĄ kolekcję: przy 4050 zawodnikach to najpierw zapytanie o wszystkie
@@ -704,6 +770,7 @@ export const storage = {
     for (;;) {
       const { error } = await sb.from(table).upsert(row, { onConflict: "id" });
       if (!error) {
+        zanotujCzas(table, row.id, row.updated_at);
         // Pamięć podręczna tej przeglądarki musi od razu wiedzieć o zmianie. Gdyby polegać tylko
         // na `updated_at`, wystarczyłby zegar przeglądarki spóźniony względem bazy, żeby przy
         // następnym wejściu wiersz nie został dociągnięty i wrócił w starej postaci.
