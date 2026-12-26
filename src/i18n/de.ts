@@ -837,6 +837,9 @@ export const DE: Record<string, string> = {
   // ---- Potencjał ----
   'Młody talent (17–20)': 'Junges Talent (17–20)',
   'Młody z doświadczeniem (21–24)': 'Jung mit Erfahrung (21–24)',
+  'Pobierz historię sezonów': 'Saisonhistorie laden',
+  'Pobierz historię': 'Historie laden',
+  'Dokończ': 'Fortsetzen',
   'Kartoteka': 'Kartei',
   'Młodzi zawodnicy, którzy już grają w seniorach, a do najlepszego wieku na swojej pozycji mają jeszcze czas. Od najwyższego wyniku.': 'Junge Spieler, die bereits bei den Senioren spielen und das beste Alter für ihre Position noch vor sich haben. Höchster Wert zuerst.',
   'Skąd ten wynik': 'Zusammensetzung',

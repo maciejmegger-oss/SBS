@@ -2883,7 +2883,7 @@ function normalizuj90minut(link){
 //
 // Wydzielone, bo robi to i przycisk przy zawodniku, i przebieg po całym składzie, a przy dwóch
 // kopiach tej samej obróbki jedna zawsze zostaje w tyle.
-async function wczytajKariere(p){
+async function wczytajKariere(p, sprawdzRocznik = false){
   const link = adres90minut(p);
   if(!link) return { ok:false, blad:'brak linku i identyfikatora z 90minut' };
   try{
@@ -2901,6 +2901,11 @@ async function wczytajKariere(p){
     if(!res.ok) return { ok:false, puste: res.status === 404, blad: d.error || ('kod ' + res.status) };
     const sezony = Array.isArray(d.sezony) ? d.sezony : [];
     if(!sezony.length) return { ok:false, puste:true, blad:'brak rozbicia na sezony' };
+    // W przebiegu po wielu zawodnikach nikt nie patrzy na każde nazwisko, więc cudzy profil musi odpaść sam.
+    // Rok różnicy przepuszczamy: tyle mylą się roczniki liczone u nas kiedyś z wieku.
+    const nasz = Number(rocznikZawodnika(p));
+    if(sprawdzRocznik && d.rocznik && nasz && Math.abs(Number(d.rocznik) - nasz) > 1)
+      return { ok:false, inny:true, blad:`na 90minut rocznik ${d.rocznik}, w SBS ${nasz}` };
     const zapis = { ...(p.seasonStats || {}) };
     sezony.forEach(s=>{
       if(!s || !s.sezon) return;
@@ -5941,6 +5946,21 @@ const ZAKRESY_ROCZNIKOW = {
   trzecia: { nazwa: 'III liga', strony: [0,1,2,3].map(g=>['III liga',g]) },
   czwarta: { nazwa: 'IV liga', strony: Array.from({length:16}, (_,g)=>['IV liga',g]) },
 };
+async function kadry90minut(poziom, grupa){
+  const odp = await fetch(`/api/roczniki-90minut?poziom=${encodeURIComponent(poziom)}&grupa=${grupa}`, { signal: AbortSignal.timeout(120000) });
+  const d = await odp.json().catch(()=>({ error: 'serwer nie zwrócił danych' }));
+  if(!odp.ok || d.error) throw new Error(d.error || ('kod ' + odp.status));
+  return d;
+}
+// Kluby i kartoteki z podanych poziomów w postaci, której chce src/roczniki.ts.
+function kartyZPoziomow(p){
+  const kluby = DB.clubs.map(c=>({ id: c.id, nazwa: c.name || '', poziom: poziomSeniorski(c.league) })).filter(c=>p.has(c.poziom));
+  const wgId = new Map(kluby.map(c=>[c.id, c]));
+  const karty = DB.players.filter(x=>wgId.has(x.clubId)).map(x=>({
+    id: x.id, imie: x.firstName || '', nazwisko: x.lastName || '', klubId: x.clubId, klub: wgId.get(x.clubId).nazwa,
+    poziom: wgId.get(x.clubId).poziom, rocznik: rocznikZawodnika(x), m90Id: String((x as any).m90Id || '') }));
+  return { kluby, karty };
+}
 function openRocznikiModal(){
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay';
@@ -6030,20 +6050,13 @@ function openRocznikiModal(){
       const nazwa = String(poziom) + (strony.length > 3 ? `, strona ${Number(grupa)+1}` : '');
       opis = `Pobieram kadry: ${nazwa} (${i+1} z ${strony.length})`; rysuj();
       try{
-        const odp = await fetch(`/api/roczniki-90minut?poziom=${encodeURIComponent(poziom)}&grupa=${grupa}`, { signal: AbortSignal.timeout(120000) });
-        const d = await odp.json().catch(()=>({ error: 'serwer nie zwrócił danych' }));
-        if(!odp.ok || d.error) throw new Error(d.error || ('kod ' + odp.status));
+        const d = await kadry90minut(poziom, grupa);
         kadry.push(...d.kluby);
         (d.bledy || []).forEach(b=> bledy.push(b.klub));
       }catch(e){ bledy.push(`${nazwa}: ${String((e && (e as Error).message) || e)}`); }
       if(przerwij) return;
     }
-    const p = poziomy();
-    const kluby = DB.clubs.map(c=>({ id: c.id, nazwa: c.name || '', poziom: poziomSeniorski(c.league) })).filter(c=>p.has(c.poziom));
-    const wgId = new Map(kluby.map(c=>[c.id, c]));
-    const karty = DB.players.filter(x=>wgId.has(x.clubId)).map(x=>({
-      id: x.id, imie: x.firstName || '', nazwisko: x.lastName || '', klubId: x.clubId, klub: wgId.get(x.clubId).nazwa,
-      poziom: wgId.get(x.clubId).poziom, rocznik: rocznikZawodnika(x), m90Id: String((x as any).m90Id || '') }));
+    const { kluby, karty } = kartyZPoziomow(poziomy());
     wynik = dopasujRoczniki(karty, kadry, polaczKluby(kluby, kadry, toSamKlubNazwa), new Date().getFullYear());
     if(!wynik.pewne.length && !wynik.niepewne.length && !wynik.rozne.length) komunikat = 'Nie znalazłem nic do uzupełnienia ani poprawy.';
     etap = 'wynik'; rysuj();
@@ -6079,6 +6092,113 @@ function openRocznikiModal(){
   }
 
   overlay.addEventListener('click', e=>{ if(e.target === overlay && etap !== 'pracuje') zamknij(); });
+  document.body.appendChild(overlay);
+  rysuj();
+}
+
+// HISTORIA SEZONÓW DLA CAŁEJ GRUPY 21–24.
+//
+// Próg 50 meczów w seniorach bez historii sezonów pokazuje „brak danych". 90minut trzyma każdy sezon
+// na osobnej stronie, więc to długi przebieg: idziemy od najwyższego wyniku, zapisujemy partiami
+// i po przerwaniu zaczynamy tam, gdzie skończyliśmy.
+const HISTORIA_PARTIA = 10, HISTORIA_ROWNOLEGLE = 2, HISTORIA_PONOW_PO_DNIACH = 30;
+function openHistoriaGrupyModal(){
+  const swiezoPusta = (p)=> p.karieraPusta && Date.now() - new Date(p.karieraPusta).getTime() < HISTORIA_PONOW_PO_DNIACH * 864e5;
+  const doPobrania = ()=> listaPotencjalu().lista.filter(({w})=> w.prog === 'brak danych').map(({p})=>p).filter(p=> !swiezoPusta(p));
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  let etap = 'start', opis = '', komunikat = '', przerwij = false, kolejka = doPobrania();
+  let udane = 0, puste = 0, bezProfilu = 0, bledy: string[] = [], czekaNaZapis = [];
+  const minut = (n)=> Math.max(1, Math.round(n * 13 / HISTORIA_ROWNOLEGLE / 60));
+  const kto = (p)=> `${p.lastName || ''} ${p.firstName || ''}`.trim();
+
+  function rysuj(){
+    const bezId = kolejka.filter(p=>!adres90minut(p)).length;
+    overlay.innerHTML = `<div class="modal" style="max-width:620px;" role="dialog" aria-modal="true" aria-labelledby="historia-tytul">
+      <h3 id="historia-tytul">Historia sezonów: 21–24 lata</h3>
+      ${etap === 'start' ? `<p>Zawodników bez historii sezonów: <strong>${kolejka.length}</strong>${bezId ? `, w tym bez profilu z 90minut: <strong>${bezId}</strong>. Ich profili poszukam w kadrach klubów` : ''}.</p>
+        ${kolejka.length ? `<p class="note">Potrwa to około ${minut(kolejka.length)} min. Nie zamykaj tej karty. Zapisuję co ${HISTORIA_PARTIA} zawodników, więc możesz przerwać i dokończyć później.</p>` : ''}` : ''}
+      ${etap === 'pracuje' ? `<p role="status">${esc(opis)}</p>` : ''}
+      ${komunikat ? `<p role="status"><strong>${esc(komunikat)}</strong></p>` : ''}
+      ${etap !== 'start' ? `<div class="obs-item"><div>Pobrana historia: <strong>${udane}</strong></div>
+        ${puste ? `<div>Bez sezonów na 90minut: <strong>${puste}</strong></div>` : ''}
+        ${bezProfilu ? `<div>Bez pewnego profilu na 90minut: <strong>${bezProfilu}</strong></div>` : ''}
+        ${bledy.length ? `<details><summary>Pominięci: <strong>${bledy.length}</strong></summary><div class="roczniki-lista">${bledy.map(b=>`<div>${esc(b)}</div>`).join('')}</div></details>` : ''}</div>` : ''}
+      <div class="modal-actions">
+        <button class="secondary" data-historia="zamknij">${etap === 'pracuje' ? 'Przerwij' : 'Zamknij'}</button>
+        ${etap === 'start' && kolejka.length ? '<button class="gold" data-historia="start">Pobierz historię</button>' : ''}
+        ${etap === 'koniec' && (kolejka.length || czekaNaZapis.length) ? '<button class="gold" data-historia="start">Dokończ</button>' : ''}
+      </div></div>`;
+    const klik = (co, fn)=>{ const b = overlay.querySelector<HTMLButtonElement>(`[data-historia="${co}"]`); if(b) b.onclick = fn; };
+    klik('start', ()=>{ void uruchom(); });
+    klik('zamknij', ()=>{
+      if(etap === 'pracuje'){ przerwij = true; opis = 'Kończę i zapisuję…'; rysuj(); }
+      else { overlay.remove(); render(); }
+    });
+  }
+
+  async function zapiszPartie(){
+    if(!czekaNaZapis.length) return true;
+    const partia = czekaNaZapis;
+    if(!await savePlayersSome(partia)) return false;
+    czekaNaZapis = czekaNaZapis.filter(p=>!partia.includes(p));
+    return true;
+  }
+
+  // Zawodnik bez numeru z 90minut: szukamy go w kadrze klubu tą samą ostrą regułą co roczniki,
+  // a rok urodzenia musi się zgadzać (z rokiem tolerancji, jak wyżej).
+  async function znajdzProfile(){
+    const brak = kolejka.filter(p=>!adres90minut(p));
+    if(!brak.length) return;
+    const poziomy = new Set(brak.map(p=>poziomSeniorski(ligaZawodnika(p))));
+    const strony = Object.values(ZAKRESY_ROCZNIKOW).flatMap(z=>z.strony).filter(s=>poziomy.has(String(s[0])));
+    const kadry = [];
+    for(let i = 0; i < strony.length && !przerwij; i++){
+      opis = `Szukam profili: ${strony[i][0]} (${i+1} z ${strony.length})`; rysuj();
+      try{ kadry.push(...(await kadry90minut(strony[i][0], strony[i][1])).kluby); }catch(e){ /* ci zawodnicy zostaną bez profilu, następnym razem spróbujemy znowu */ }
+    }
+    if(przerwij) return;
+    const { kluby, karty } = kartyZPoziomow(poziomy);
+    const szukani = new Set(brak.map(p=>p.id));
+    const { pewne } = dopasujRoczniki(karty.map(k=> szukani.has(k.id) ? { ...k, rocznik: '' } : k), kadry,
+      polaczKluby(kluby, kadry, toSamKlubNazwa), new Date().getFullYear());
+    pewne.forEach(({karta, wpis})=>{
+      const p: any = szukani.has(karta.id) && brak.find(x=>x.id === karta.id);
+      if(p && Math.abs(Number(wpis.data.slice(0,4)) - Number(rocznikZawodnika(p))) <= 1) p.m90Id = wpis.id;
+    });
+  }
+
+  async function uruchom(){
+    etap = 'pracuje'; przerwij = false; komunikat = ''; bledy = []; opis = 'Zaczynam…'; rysuj();
+    let zapisOk = await zapiszPartie(), podRzad = 0;
+    if(zapisOk){
+      await znajdzProfile();
+      if(!przerwij){
+        bezProfilu = kolejka.filter(p=>!adres90minut(p)).length;
+        kolejka = kolejka.filter(p=>adres90minut(p));
+      }
+      const wszystkich = kolejka.length;
+      while(kolejka.length && !przerwij && zapisOk && podRzad < 6){
+        const para = kolejka.slice(0, HISTORIA_ROWNOLEGLE);
+        opis = `Pobieram: ${wszystkich - kolejka.length + 1} z ${wszystkich}, ${para.map(kto).join(' i ')}. Zostało około ${minut(kolejka.length)} min.`; rysuj();
+        const wyniki = await Promise.all(para.map(p=>wczytajKariere(p, true)));
+        kolejka = kolejka.slice(para.length);
+        wyniki.forEach((w: any, i)=>{
+          const p: any = para[i];
+          if(w.ok){ udane++; podRzad = 0; czekaNaZapis.push(p); }
+          else if(w.puste){ puste++; podRzad = 0; p.karieraPusta = new Date().toISOString(); czekaNaZapis.push(p); }
+          else { bledy.push(`${kto(p)}: ${w.blad}`); podRzad = w.inny ? 0 : podRzad + 1; }
+        });
+        if(czekaNaZapis.length >= HISTORIA_PARTIA) zapisOk = await zapiszPartie();
+      }
+      if(zapisOk) zapisOk = await zapiszPartie();
+    }
+    komunikat = !zapisOk ? 'Nie udało się zapisać. Kliknij „Dokończ", żeby spróbować jeszcze raz.' + powodNieudanegoZapisu()
+      : podRzad >= 6 ? '90minut przestało odpowiadać. To, co pobrałem, jest zapisane. Dokończ za kilka minut.'
+      : przerwij ? `Przerwane i zapisane. Zostało: ${kolejka.length}.` : 'Gotowe i zapisane.';
+    etap = 'koniec'; rysuj();
+  }
+
   document.body.appendChild(overlay);
   rysuj();
 }
@@ -6143,14 +6263,15 @@ function viewPotencjal(){
     <p>Na listę wchodzi zawodnik od ${WIEK_OD} lat do początku szczytu na swojej pozycji (najmniej do ${GRUPY_WIEKU.doswiadczony.do}), z Ekstraklasy, I, II, III lub IV ligi, który ma co najmniej ${MIN_MINUT_SEZONU} minut w tym sezonie albo ${MIN_MINUT_DAWNIEJ} w jednym z poprzednich.</p>
     <p><strong>Najlepszy wiek na pozycji:</strong> ${OKNA_SZCZYTU.map(o=>`${esc(o.grupa.toLowerCase())} ${o.od}–${o.do}`).join(', ')}.</p>
     <p><strong>17–20 lat (razem 100):</strong> poziom rozgrywek jak na wiek 30, przyrost minut 20, regularność gry 15, ocena skautów 15, wiek 10, doświadczenie seniorskie 5, skuteczność na pozycji 5.</p>
-    <p><strong>21–24 lata (razem 100):</strong> regularność gry 25, stabilna forma 20, poziom rozgrywek jak na wiek 15, doświadczenie seniorskie 15, ocena skautów 15, wiek 5, skuteczność na pozycji 5. Przy zawodniku widać też, czy ma ${MECZE_SENIORSKIE} meczów w seniorach. „Brak danych” znaczy, że nie pobrano jeszcze historii jego sezonów.</p>
+    <p><strong>21–24 lata (razem 100):</strong> regularność gry 25, stabilna forma 20, poziom rozgrywek jak na wiek 15, doświadczenie seniorskie 15, ocena skautów 15, wiek 5, skuteczność na pozycji 5. Przy zawodniku widać też, czy ma ${MECZE_SENIORSKIE} meczów w seniorach. „Brak danych” znaczy, że nie pobrano jeszcze historii jego sezonów. Mecze w ligach zagranicznych się nie liczą, bo 90minut ich nie podaje.</p>
     <p><strong>Pozostali (razem 100):</strong> wiek 20, poziom rozgrywek jak na wiek 20, regularność gry 20, doświadczenie seniorskie 15, ocena skautów 15, kierunek kariery 5, skuteczność na pozycji 5.</p>
     <p><strong>Przyrost minut</strong> to średnia minut na kolejkę w drugiej połowie rozegranych kolejek tego sezonu wobec pierwszej. <strong>Stabilna forma</strong> to udział ostatnich ${KOLEJKI_FORMY} kolejek, w których zagrał co najmniej ${MINUTY_PELNEGO_WYSTEPU} minut. Mówi, czy trener na niego stawia, a nie jak grał. Czego nie ma w kartotece, za to dajemy połowę punktów i piszemy, czego brakuje.</p>
     <p><strong>Skąd granice wieku:</strong> dziewięć kadr z sezonu 2026/27 (Arsenal, Como, Sporting, Porto, Benfica, Eintracht, Dortmund, Ajax, Feyenoord). Zawodnicy do 25 lat to 62% widocznych nazwisk i 67% wartości rynkowej. Najwcześniej drożeją skrzydłowi (średnio 22 lata, licząc wartością), potem pomocnicy i boczni obrońcy (24), stoperzy (25), napastnicy (26) i bramkarze (28).</p>
     <p>Od ${KLASY.A.od} punktów: ${KLASY.A.nazwa}. Od ${KLASY.B.od}: ${KLASY.B.nazwa}. Niżej: ${KLASY.C.nazwa}. Wagi są umowne. Wynik mówi, kogo obejrzeć najpierw, a nie ile zawodnik jest wart.</p>
   </details>
   <p class="note" style="margin:0 0 10px;">Zawodników na liście: ${lista.length}${zawezone ? ` / ${wszyscy.length}` : ''}${bezRocznika ? `. Poza listą: ${bezRocznika} grających regularnie bez wpisanego rocznika.` : ''}
-    ${!czyKlient() ? '<button class="secondary" data-action="roczniki-90minut">Uzupełnij roczniki z 90minut</button>' : ''}</p>
+    ${!czyKlient() ? '<button class="secondary" data-action="roczniki-90minut">Uzupełnij roczniki z 90minut</button>' : ''}
+    ${!czyKlient() && potencjalWiek === 'doswiadczony' ? '<button class="secondary" data-action="historia-grupy">Pobierz historię sezonów</button>' : ''}</p>
   <div class="card tabela-przewijana potencjal-tabela" style="padding:0;">
     <table>
       <thead><tr><th style="width:34px;text-align:right;">Lp.</th><th>Zawodnik</th><th style="text-align:right;">Wiek</th><th>Pozycja</th><th>Klub</th>
@@ -19721,6 +19842,7 @@ function attachHandlers(){
   });
   main.querySelectorAll<HTMLElement>('[data-action="potencjal-wiek"]').forEach(b=>b.onclick=()=>{ potencjalWiek = b.dataset.val || ''; render(); });
   main.querySelectorAll<HTMLElement>('[data-action="potencjal-wyczysc"]').forEach(b=>b.onclick=()=>{ potencjalFiltr = {...POTENCJAL_FILTR_PUSTY}; render(); });
+  main.querySelectorAll<HTMLElement>('[data-action="historia-grupy"]').forEach(b=>b.onclick=()=>openHistoriaGrupyModal());
   main.querySelectorAll<HTMLElement>('[data-action="roczniki-90minut"]').forEach(b=>b.onclick=()=>openRocznikiModal());
   const metodaPotencjalu = main.querySelector<HTMLDetailsElement>('#potencjal-metoda');
   if(metodaPotencjalu) metodaPotencjalu.ontoggle = ()=>{ potencjalMetodaOtwarta = metodaPotencjalu.open; };
@@ -31808,7 +31930,7 @@ const AKCJE_BEZ_KLIENTA = new Set([
   'add-agent','edit-agent','save-agent','delete-agent','toggle-agent','agency-migrate',
   'add-setting','del-setting','remove-sponsor','save-tm-url','save-quick-stats',
   // 2. Aktualizacja danych
-  'roczniki-90minut','refresh-stats','stats-90minut','stats-90minut-grupa','league-stats','league-stats-parse',
+  'roczniki-90minut','historia-grupy','refresh-stats','stats-90minut','stats-90minut-grupa','league-stats','league-stats-parse',
   'pobierz-tabele','parse-stats','pm-parse-stats','paste-stats','paste-clubs','squad-stats-parse',
   'reset-squad-stats','import-squad','import-squad-stats','import-matches','import-klubow-ligi',
   'import-znicz-roster','protokoly-grupy','start-grupa','ponow-grupe','przerwij-grupe','zamknij-grupe',

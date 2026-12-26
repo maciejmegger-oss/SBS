@@ -838,6 +838,9 @@ export const EN: Record<string, string> = {
   // ---- Potencjał ----
   'Młody talent (17–20)': 'Young talent (17–20)',
   'Młody z doświadczeniem (21–24)': 'Young with experience (21–24)',
+  'Pobierz historię sezonów': 'Download season history',
+  'Pobierz historię': 'Download history',
+  'Dokończ': 'Continue',
   'Kartoteka': 'Database',
   'Młodzi zawodnicy, którzy już grają w seniorach, a do najlepszego wieku na swojej pozycji mają jeszcze czas. Od najwyższego wyniku.': 'Young players already playing senior football who still have time before the peak age for their position. Highest score first.',
   'Skąd ten wynik': 'Score breakdown',
