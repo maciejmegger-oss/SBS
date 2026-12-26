@@ -6096,15 +6096,16 @@ function openRocznikiModal(){
   rysuj();
 }
 
-// HISTORIA SEZONÓW DLA CAŁEJ GRUPY 21–24.
+// HISTORIA SEZONÓW DLA CAŁEJ GRUPY 21–24 ALBO 25–28 (tej, która jest wybrana nad listą).
 //
 // Próg 50 meczów w seniorach bez historii sezonów pokazuje „brak danych". 90minut trzyma każdy sezon
 // na osobnej stronie, więc to długi przebieg: idziemy od najwyższego wyniku, zapisujemy partiami
 // i po przerwaniu zaczynamy tam, gdzie skończyliśmy.
 const HISTORIA_PARTIA = 10, HISTORIA_ROWNOLEGLE = 2, HISTORIA_PONOW_PO_DNIACH = 30;
 function openHistoriaGrupyModal(){
+  const grupa = potencjalWiek;
   const swiezoPusta = (p)=> p.karieraPusta && Date.now() - new Date(p.karieraPusta).getTime() < HISTORIA_PONOW_PO_DNIACH * 864e5;
-  const doPobrania = ()=> listaPotencjalu().lista.filter(({w})=> w.prog === 'brak danych').map(({p})=>p).filter(p=> !swiezoPusta(p));
+  const doPobrania = ()=> listaPotencjalu().lista.filter(({w})=> w.grupaWieku === grupa && w.prog === 'brak danych').map(({p})=>p).filter(p=> !swiezoPusta(p));
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay';
   let etap = 'start', opis = '', komunikat = '', przerwij = false, kolejka = doPobrania();
@@ -6115,7 +6116,7 @@ function openHistoriaGrupyModal(){
   function rysuj(){
     const bezId = kolejka.filter(p=>!adres90minut(p)).length;
     overlay.innerHTML = `<div class="modal" style="max-width:620px;" role="dialog" aria-modal="true" aria-labelledby="historia-tytul">
-      <h3 id="historia-tytul">Historia sezonów: 21–24 lata</h3>
+      <h3 id="historia-tytul">Historia sezonów: ${GRUPY_WIEKU[grupa].od}–${GRUPY_WIEKU[grupa].do} lat</h3>
       ${etap === 'start' ? `<p>Zawodników bez historii sezonów: <strong>${kolejka.length}</strong>${bezId ? `, w tym bez profilu z 90minut: <strong>${bezId}</strong>. Ich profili poszukam w kadrach klubów` : ''}.</p>
         ${kolejka.length ? `<p class="note">Potrwa to około ${minut(kolejka.length)} min. Nie zamykaj tej karty. Zapisuję co ${HISTORIA_PARTIA} zawodników, więc możesz przerwać i dokończyć później.</p>` : ''}` : ''}
       ${etap === 'pracuje' ? `<p role="status">${esc(opis)}</p>` : ''}
@@ -6228,7 +6229,7 @@ function viewPotencjal(){
       <td style="color:var(--ink-soft);font-size:12px;text-align:right;">${i+1}</td>
       <td>${komorkaZawodnika(p)}</td>
       <td style="text-align:right;">${esc(wiekZawodnika(p))}
-        <span class="club-sub" style="display:block;white-space:nowrap;">${w.lataDoSzczytu ? `do szczytu: ${w.lataDoSzczytu}` : 'szczyt'}</span></td>
+        <span class="club-sub" style="display:block;white-space:nowrap;">${w.lataDoSzczytu ? `do szczytu: ${w.lataDoSzczytu}` : wiekZawodnika(p) > w.szczytDo ? 'po szczycie' : 'szczyt'}</span></td>
       <td>${chipPozycji(p)}</td>
       <td><span class="club-name">${esc(clubName(p.clubId))}</span><span class="club-sub" style="display:block;">${esc(ligaZawodnika(p))}</span></td>
       <td style="text-align:right;">${minutySezonu(p)}${p.statsSeason ? `<span class="club-sub" style="display:block;">${esc(p.statsSeason)}</span>` : ''}</td>
@@ -6244,7 +6245,7 @@ function viewPotencjal(){
 
   return `
   <h2 class="view-title">Potencjał</h2>
-  <p class="view-sub">Młodzi zawodnicy, którzy już grają w seniorach, a do najlepszego wieku na swojej pozycji mają jeszcze czas. Od najwyższego wyniku.</p>
+  <p class="view-sub">Zawodnicy do 28 lat, którzy regularnie grają w seniorach. Od najwyższego wyniku.</p>
   ${zakladkiZawodnikowHtml()}
   <div class="filters" style="margin-bottom:12px;">${
     pill(`Wszyscy: ${calosc.length}`, !potencjalWiek, 'potencjal-wiek', {val:''})}${
@@ -6260,18 +6261,19 @@ function viewPotencjal(){
   </div>
   <details id="potencjal-metoda" class="card potencjal-metoda" ${potencjalMetodaOtwarta ? 'open' : ''}>
     <summary>Jak liczymy wynik</summary>
-    <p>Na listę wchodzi zawodnik od ${WIEK_OD} lat do początku szczytu na swojej pozycji (najmniej do ${GRUPY_WIEKU.doswiadczony.do}), z Ekstraklasy, I, II, III lub IV ligi, który ma co najmniej ${MIN_MINUT_SEZONU} minut w tym sezonie albo ${MIN_MINUT_DAWNIEJ} w jednym z poprzednich.</p>
+    <p>Na listę wchodzi zawodnik od ${WIEK_OD} do ${GRUPY_WIEKU.szczyt.do} lat z Ekstraklasy, I, II, III lub IV ligi, który ma co najmniej ${MIN_MINUT_SEZONU} minut w tym sezonie albo ${MIN_MINUT_DAWNIEJ} w jednym z poprzednich.</p>
     <p><strong>Najlepszy wiek na pozycji:</strong> ${OKNA_SZCZYTU.map(o=>`${esc(o.grupa.toLowerCase())} ${o.od}–${o.do}`).join(', ')}.</p>
     <p><strong>17–20 lat (razem 100):</strong> poziom rozgrywek jak na wiek 30, przyrost minut 20, regularność gry 15, ocena skautów 15, wiek 10, doświadczenie seniorskie 5, skuteczność na pozycji 5.</p>
     <p><strong>21–24 lata (razem 100):</strong> regularność gry 25, stabilna forma 20, poziom rozgrywek jak na wiek 15, doświadczenie seniorskie 15, ocena skautów 15, wiek 5, skuteczność na pozycji 5. Przy zawodniku widać też, czy ma ${MECZE_SENIORSKIE} meczów w seniorach. „Brak danych” znaczy, że nie pobrano jeszcze historii jego sezonów. Mecze w ligach zagranicznych się nie liczą, bo 90minut ich nie podaje.</p>
-    <p><strong>Pozostali (razem 100):</strong> wiek 20, poziom rozgrywek jak na wiek 20, regularność gry 20, doświadczenie seniorskie 15, ocena skautów 15, kierunek kariery 5, skuteczność na pozycji 5.</p>
+    <p><strong>25–28 lat (razem 100):</strong> poziom rozgrywek 25, regularność gry 25, stabilna forma 15, doświadczenie seniorskie 15, ocena skautów 15, skuteczność na pozycji 5. Za wiek punktów nie ma, bo to zawodnicy do grania od zaraz.</p>
+    <p><strong>16 lat (razem 100):</strong> wiek 20, poziom rozgrywek jak na wiek 20, regularność gry 20, doświadczenie seniorskie 15, ocena skautów 15, kierunek kariery 5, skuteczność na pozycji 5.</p>
     <p><strong>Przyrost minut</strong> to średnia minut na kolejkę w drugiej połowie rozegranych kolejek tego sezonu wobec pierwszej. <strong>Stabilna forma</strong> to udział ostatnich ${KOLEJKI_FORMY} kolejek, w których zagrał co najmniej ${MINUTY_PELNEGO_WYSTEPU} minut. Mówi, czy trener na niego stawia, a nie jak grał. Czego nie ma w kartotece, za to dajemy połowę punktów i piszemy, czego brakuje.</p>
     <p><strong>Skąd granice wieku:</strong> dziewięć kadr z sezonu 2026/27 (Arsenal, Como, Sporting, Porto, Benfica, Eintracht, Dortmund, Ajax, Feyenoord). Zawodnicy do 25 lat to 62% widocznych nazwisk i 67% wartości rynkowej. Najwcześniej drożeją skrzydłowi (średnio 22 lata, licząc wartością), potem pomocnicy i boczni obrońcy (24), stoperzy (25), napastnicy (26) i bramkarze (28).</p>
     <p>Od ${KLASY.A.od} punktów: ${KLASY.A.nazwa}. Od ${KLASY.B.od}: ${KLASY.B.nazwa}. Niżej: ${KLASY.C.nazwa}. Wagi są umowne. Wynik mówi, kogo obejrzeć najpierw, a nie ile zawodnik jest wart.</p>
   </details>
   <p class="note" style="margin:0 0 10px;">Zawodników na liście: ${lista.length}${zawezone ? ` / ${wszyscy.length}` : ''}${bezRocznika ? `. Poza listą: ${bezRocznika} grających regularnie bez wpisanego rocznika.` : ''}
     ${!czyKlient() ? '<button class="secondary" data-action="roczniki-90minut">Uzupełnij roczniki z 90minut</button>' : ''}
-    ${!czyKlient() && potencjalWiek === 'doswiadczony' ? '<button class="secondary" data-action="historia-grupy">Pobierz historię sezonów</button>' : ''}</p>
+    ${!czyKlient() && ['doswiadczony','szczyt'].includes(potencjalWiek) ? '<button class="secondary" data-action="historia-grupy">Pobierz historię sezonów</button>' : ''}</p>
   <div class="card tabela-przewijana potencjal-tabela" style="padding:0;">
     <table>
       <thead><tr><th style="width:34px;text-align:right;">Lp.</th><th>Zawodnik</th><th style="text-align:right;">Wiek</th><th>Pozycja</th><th>Klub</th>

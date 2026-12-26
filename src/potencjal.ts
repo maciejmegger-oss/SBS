@@ -55,12 +55,14 @@ export const MIN_MINUT_DAWNIEJ = 900;
 const LATA_PELNE = 4;
 
 // GRUPY WIEKOWE (Maciej, 26.12.2026): do 20 lat liczy się głównie poziom ligi jak na wiek i przyrost
-// minut, od 21 do 24 regularna gra i stabilna forma, a do tego 50 meczów w seniorach. Zawodnik ma
-// ZAWSZE jeden wynik, liczony wagami swojej grupy; poza grupami (16 lat, 25 i więcej) wagi wspólne.
-export type GrupaWieku = "talent" | "doswiadczony" | "";
-export const GRUPY_WIEKU: Record<"talent" | "doswiadczony", { nazwa: string; od: number; do: number }> = {
+// minut, od 21 do 24 regularna gra i stabilna forma, a do tego 50 meczów w seniorach. Grupa 25-28 to zawodnicy do grania od zaraz,
+// więc wiek nie daje punktów, a najwięcej ważą poziom ligi i regularna gra. Zawodnik ma ZAWSZE jeden
+// wynik, liczony wagami swojej grupy; szesnastolatek, spoza grup, ma wagi wspólne.
+export type GrupaWieku = "talent" | "doswiadczony" | "szczyt" | "";
+export const GRUPY_WIEKU: Record<Exclude<GrupaWieku, "">, { nazwa: string; od: number; do: number }> = {
   talent: { nazwa: "Młody talent (17–20)", od: 17, do: 20 },
   doswiadczony: { nazwa: "Młody z doświadczeniem (21–24)", od: 21, do: 24 },
+  szczyt: { nazwa: "W najlepszym wieku (25–28)", od: 25, do: 28 },
 };
 export const MECZE_SENIORSKIE = 50;
 type Wagi = { wiek: number; poziom: number; przyrost: number; regularnosc: number; forma: number;
@@ -68,10 +70,11 @@ type Wagi = { wiek: number; poziom: number; przyrost: number; regularnosc: numbe
 export const WAGI_GRUP: Record<GrupaWieku, Wagi> = {
   talent: { wiek: 10, poziom: 30, przyrost: 20, regularnosc: 15, forma: 0, doswiadczenie: 5, kierunek: 0, skutecznosc: 5, ocena: 15 },
   doswiadczony: { wiek: 5, poziom: 15, przyrost: 0, regularnosc: 25, forma: 20, doswiadczenie: 15, kierunek: 0, skutecznosc: 5, ocena: 15 },
+  szczyt: { wiek: 0, poziom: 25, przyrost: 0, regularnosc: 25, forma: 15, doswiadczenie: 15, kierunek: 0, skutecznosc: 5, ocena: 15 },
   "": { wiek: 20, poziom: 20, przyrost: 0, regularnosc: 20, forma: 0, doswiadczenie: 15, kierunek: 5, skutecznosc: 5, ocena: 15 },
 };
 export function grupaWieku(wiek: number): GrupaWieku {
-  return (["talent", "doswiadczony"] as const).find((g) => wiek >= GRUPY_WIEKU[g].od && wiek <= GRUPY_WIEKU[g].do) || "";
+  return (["talent", "doswiadczony", "szczyt"] as const).find((g) => wiek >= GRUPY_WIEKU[g].od && wiek <= GRUPY_WIEKU[g].do) || "";
 }
 /** Tyle ostatnich kolejek klubu patrzymy przy formie; mniej niż MIN_KOLEJEK to za mało, żeby mówić o trendzie. */
 export const KOLEJKI_FORMY = 10;
@@ -130,7 +133,7 @@ export type WynikPotencjalu = {
   skladniki: SkladnikPotencjalu[];
   braki: string[];
   grupaWieku: GrupaWieku;
-  /** Tylko grupa 21-24: próg 50 meczów w seniorach. */
+  /** Grupy 21-24 i 25-28: próg 50 meczów w seniorach. */
   prog: "" | "spełniony" | "za mało meczów" | "brak danych";
   meczeSeniorskie: number;
 };
@@ -156,7 +159,7 @@ const srednia = (t: number[]) => t.reduce((s, x) => s + x, 0) / t.length;
 export function ocenPotencjal(d: DanePotencjalu): WynikPotencjalu | null {
   if (d.wiek == null || !Number.isFinite(d.wiek)) return null;
   const okno = oknoSzczytu(d.pozycja);
-  if (d.wiek < WIEK_OD || d.wiek > Math.max(okno.od, GRUPY_WIEKU.doswiadczony.do)) return null;
+  if (d.wiek < WIEK_OD || d.wiek > GRUPY_WIEKU.szczyt.do) return null;
   const poziom = poziomSeniorski(d.liga);
   const waga = poziom ? d.waga(poziom) : null;
   if (!poziom || !waga) return null;
@@ -236,7 +239,7 @@ export function ocenPotencjal(d: DanePotencjalu): WynikPotencjalu | null {
   const klasa: KlasaPotencjalu = wynik >= KLASY.A.od ? "A" : wynik >= KLASY.B.od ? "B" : "C";
   const meczeSeniorskie = (Number(d.mecze) || 0)
     + dawne.reduce((s, x) => s + (Number(x.wystepy ?? (x as any).mecze) || 0), 0);
-  const prog = grupa !== "doswiadczony" ? "" : meczeSeniorskie >= MECZE_SENIORSKIE ? "spełniony"
+  const prog = grupa !== "doswiadczony" && grupa !== "szczyt" ? "" : meczeSeniorskie >= MECZE_SENIORSKIE ? "spełniony"
     : d.historiaPobrana || dawne.length ? "za mało meczów" : "brak danych";
   return { grupaWieku: grupa, prog, meczeSeniorskie, wynik, klasa, grupa: okno.grupa, szczytOd: okno.od, szczytDo: okno.do, lataDoSzczytu: Math.max(0, lata), skladniki, braki };
 }

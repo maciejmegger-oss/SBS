@@ -19,12 +19,12 @@ function scena({ ile = 25, wynik = () => ({ ok: true }), zapis = () => true, bez
   let okno;
   const document = { body: { appendChild() {} }, createElement: () => (okno = { innerHTML: "", remove() {},
     querySelector(q) { const m = q.match(/data-historia="(\w+)"/)[1]; return this.innerHTML.includes(`data-historia="${m}"`) ? (el[m] ??= {}) : null; } }) };
-  const zal = { document, esc: String, render() {}, powodNieudanegoZapisu: () => "", ligaZawodnika: () => "II liga", poziomSeniorski: (l) => l,
+  const zal = { document, potencjalWiek: "szczyt", GRUPY_WIEKU: { szczyt: { od: 25, do: 28 } }, esc: String, render() {}, powodNieudanegoZapisu: () => "", ligaZawodnika: () => "II liga", poziomSeniorski: (l) => l,
     ZAKRESY_ROCZNIKOW: { x: { strony: [["II liga", 0]] } }, kadry90minut: async () => ({ kluby: [] }), kartyZPoziomow: () => ({ kluby: [], karty: gracze.map((p) => ({ id: p.id, rocznik: "2003" })) }),
     polaczKluby: () => new Map(), toSamKlubNazwa: () => false, rocznikZawodnika: (p) => p.birthYear,
     dopasujRoczniki: () => ({ pewne: pewne.map(([i, id, data]) => ({ karta: { id: "p" + i }, wpis: { id, data } })) }),
     adres90minut: (p) => (p.m90Id ? "http://www.90minut.pl/kariera.php?id=" + p.m90Id : ""),
-    listaPotencjalu: () => ({ lista: gracze.map((p) => ({ p, w: { prog: p.kariereUpdatedAt ? "spełniony" : "brak danych" } })) }),
+    listaPotencjalu: () => ({ lista: gracze.map((p) => ({ p, w: { grupaWieku: p.innaGrupa ? "doswiadczony" : "szczyt", prog: p.kariereUpdatedAt ? "spełniony" : "brak danych" } })) }),
     wczytajKariere: async (p, rok) => { pytani.push(p.id); const w = wynik(p, pytani.length, el); if (w.ok) p.kariereUpdatedAt = "x"; return { ...w, rok }; },
     savePlayersSome: async (l) => { const ok = zapis(partie.length); partie.push(ok ? l.map((p) => p.id) : "nieudany"); return ok; } };
   const otworz = new Function(...Object.keys(zal), kod + ";return openHistoriaGrupyModal;")(...Object.values(zal));
@@ -44,6 +44,10 @@ await s.start();
 sprawdz("przerwanie zapisuje to, co już jest", zapisani(s).length === 6 && /Zostało: 19/.test(s.tekst()), s.tekst());
 await s.start();
 sprawdz("wznowienie bierze tylko resztę", zapisani(s).length === 25 && new Set(s.pytani).size === s.pytani.length);
+
+s = scena({ ile: 5 });
+s.gracze[0].innaGrupa = true; s.otworz();
+sprawdz("tylko wybrana grupa", /bez historii sezonów: 4/.test(s.tekst()) && /25–28 lat/.test(s.tekst()), s.tekst());
 
 s = scena({ zapis: (n) => n > 0 });
 await s.start();

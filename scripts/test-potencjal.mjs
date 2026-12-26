@@ -24,10 +24,8 @@ const o = (n) => M.ocenPotencjal(z(n));
 
 console.log("\n1. Kto wchodzi na listę");
 sprawdz("19-latek z III ligi wchodzi", !!o());
-sprawdz("24-letni skrzydłowy wchodzi (grupa 21-24), 25-letni odpada", !!o({ wiek: 24 }) && o({ wiek: 25 }) === null);
+sprawdz("28-latek wchodzi, 29-latek odpada, na każdej pozycji", ["Skrzydłowy", "Bramkarz", "Obrońca środkowy", ""].every((pozycja) => !!o({ wiek: 28, pozycja }) && o({ wiek: 29, pozycja }) === null));
 sprawdz("25-letni stoper jeszcze wchodzi", !!o({ wiek: 25, pozycja: "Obrońca środkowy" }));
-sprawdz("27-letni bramkarz jeszcze wchodzi, 28-letni nie",
-  !!o({ wiek: 27, pozycja: "Bramkarz" }) && o({ wiek: 28, pozycja: "Bramkarz" }) === null);
 sprawdz("15-latek odpada", o({ wiek: 15 }) === null);
 sprawdz("brak wieku — brak oceny", o({ wiek: null }) === null);
 sprawdz("449 minut to za mało, 450 wystarcza", o({ minuty: 449 }) === null && !!o({ minuty: 450 }));
@@ -53,7 +51,8 @@ sprawdz("awans 5, ten sam poziom 2,5, spadek 0", kierunek("IV liga") === 5 && ki
 
 console.log("\n3a. Grupy wiekowe");
 const sk = (n, nazwa) => o(n).skladniki.find((x) => x.nazwa === nazwa);
-sprawdz("16 poza grupą, 17 i 20 talent, 21 i 24 z doświadczeniem", [16, 17, 20, 21, 24].map(M.grupaWieku).join() === ",talent,talent,doswiadczony,doswiadczony");
+sprawdz("16 poza grupą, 17 i 20 talent, 21 i 24 z doświadczeniem", [16, 17, 20, 21, 24, 25, 28].map(M.grupaWieku).join() === ",talent,talent,doswiadczony,doswiadczony,szczyt,szczyt")
+sprawdz("25-28: wiek bez punktów, próg meczów działa", !sk({ wiek: 26 }, "Wiek") && o({ wiek: 26, mecze: 10 }).prog === "brak danych");
 sprawdz("każdy zestaw wag daje 100", Object.values(M.WAGI_GRUP).every((x) => Object.values(x).reduce((a, b) => a + b, 0) === 100));
 const rosnie = [0, 0, 10, 20, 60, 70, 90, 90], spada = [...rosnie].reverse();
 sprawdz("przyrost minut: rośnie > stoi > spada", sk({ kolejki: rosnie }, "Przyrost minut").punkty > sk({ kolejki: Array(8).fill(45) }, "Przyrost minut").punkty
