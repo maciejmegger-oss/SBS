@@ -848,6 +848,7 @@ export const DE: Record<string, string> = {
   'Raport: wszystkie': 'Bericht: alle',
   'Uzupełnij roczniki z 90minut': 'Jahrgänge aus 90minut ergänzen',
   'Roczniki z 90minut': 'Jahrgänge aus 90minut',
-  'Uzupełniam tylko puste daty urodzenia i roczniki. Tego, co już wpisano, nie zmieniam.': 'Nur leere Geburtsdaten und Jahrgänge werden ergänzt. Vorhandene Einträge bleiben unverändert.',
+  'Uzupełniam puste daty urodzenia i roczniki. Wpisany rocznik zmieniam tylko wtedy, gdy go zaznaczysz.': 'Leere Geburtsdaten und Jahrgänge werden ergänzt. Ein vorhandener Jahrgang ändert sich nur, wenn du ihn auswählst.',
+  'Odznacz wszystkie': 'Auswahl aufheben',
   'Sprawdź na 90minut': 'Auf 90minut prüfen',
 };

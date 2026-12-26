@@ -5911,7 +5911,8 @@ function listaPotencjalu(){
 //
 // Zawodnik bez rocznika nie wchodzi do Potencjału, choćby grał co tydzień. Kadra klubu na 90minut
 // podaje daty urodzenia całego zespołu naraz. Dopasowanie siedzi w src/roczniki.ts: pewne idą do
-// zapisu jednym przyciskiem, niepewne zaznacza człowiek. Uzupełniamy wyłącznie puste pola.
+// zapisu jednym przyciskiem, niepewne zaznacza człowiek. Wpisany rocznik zmieniamy tylko wtedy,
+// gdy człowiek zaznaczy go na liście różnic.
 const ZAKRESY_ROCZNIKOW = {
   szczebel: { nazwa: 'Ekstraklasa, I liga, II liga', strony: [['Ekstraklasa',0],['I liga',0],['II liga',0]] },
   trzecia: { nazwa: 'III liga', strony: [0,1,2,3].map(g=>['III liga',g]) },
@@ -5922,7 +5923,7 @@ function openRocznikiModal(){
   overlay.className = 'modal-overlay';
   let zakres = 'szczebel', etap = 'start', opis = '', przerwij = false, komunikat = '';
   let wynik: any = null, bledy: string[] = [];
-  const zaznaczone = new Set<number>();
+  const zaznaczone = new Set<number>(), doPoprawy = new Set<number>();
   const gra = (id)=>{ const p = DB.players.find(x=>x.id===id); return !!p && minutySezonu(p) >= MIN_MINUT_SEZONU; };
   const poziomy = ()=> new Set(ZAKRESY_ROCZNIKOW[zakres].strony.map(s=>s[0]));
   const doUzupelnienia = ()=>{
@@ -5936,7 +5937,7 @@ function openRocznikiModal(){
     const brak = etap === 'start' ? doUzupelnienia() : [];
     overlay.innerHTML = `<div class="modal roczniki-okno" style="max-width:720px;" role="dialog" aria-modal="true" aria-labelledby="roczniki-tytul">
       <h3 id="roczniki-tytul">Roczniki z 90minut</h3>
-      <p class="note">Uzupełniam tylko puste daty urodzenia i roczniki. Tego, co już wpisano, nie zmieniam.</p>
+      <p class="note">Uzupełniam puste daty urodzenia i roczniki. Wpisany rocznik zmieniam tylko wtedy, gdy go zaznaczysz.</p>
       ${etap === 'start' ? `
         <label class="field" for="roczniki-zakres">Rozgrywki</label>
         <select id="roczniki-zakres">${Object.keys(ZAKRESY_ROCZNIKOW).map(k=>`<option value="${k}" ${k===zakres?'selected':''}>${esc(ZAKRESY_ROCZNIKOW[k].nazwa)}</option>`).join('')}</select>
@@ -5950,13 +5951,18 @@ function openRocznikiModal(){
         ${wynik.niepewne.length ? `<div class="obs-item"><div>Niepewne: <strong>${wynik.niepewne.length}</strong>. Zaznacz te, które się zgadzają.</div>
           <div class="roczniki-lista">${wynik.niepewne.map((t,i)=>`<label class="roczniki-wybor"><input type="checkbox" data-roczniki-wybor="${i}" ${zaznaczone.has(i)?'checked':''}>
             <span>${imie(t.karta)} <span class="note">${esc(t.karta.klub)}</span><br>${profil(t.wpis)} <strong>${esc(t.wpis.data)}</strong> <span class="note">${esc(t.klub90)} &middot; ${esc(t.powod)}</span></span></label>`).join('')}</div></div>` : ''}
+        ${wynik.rozne.length ? `<div class="obs-item"><div>Inny rocznik niż na 90minut: <strong>${wynik.rozne.length}</strong>. Zaznacz te do poprawy.
+          <button class="link-btn" data-roczniki="wszystkie">${doPoprawy.size === wynik.rozne.length ? 'Odznacz wszystkie' : 'Zaznacz wszystkie'}</button></div>
+          <div class="roczniki-lista">${wynik.rozne.map((t,i)=>`<label class="roczniki-wybor"><input type="checkbox" data-roczniki-poprawa="${i}" ${doPoprawy.has(i)?'checked':''}>
+            <span>${imie(t.karta)} <span class="note">${esc(t.karta.klub)}</span><br>w SBS <strong>${esc(t.karta.rocznik)}</strong>, na 90minut <strong>${esc(t.wpis.data)}</strong> ${profil(t.wpis)}</span></label>`).join('')}</div></div>` : ''}
         ${wynik.bez.length ? `<details class="obs-item"><summary>Bez daty na 90minut: <strong>${wynik.bez.length}</strong>, w tym grających regularnie: ${wynik.bez.filter(k=>gra(k.id)).length}</summary>
           <div class="roczniki-lista">${wynik.bez.map(k=>`<div>${imie(k)} <span class="note">${esc(k.klub)}</span></div>`).join('')}</div></details>` : ''}` : ''}
       <div class="modal-actions">
         <button class="secondary" data-roczniki="zamknij">${etap === 'pracuje' ? 'Przerwij' : 'Zamknij'}</button>
-        ${etap === 'start' && brak.length ? '<button class="gold" data-roczniki="sprawdz">Sprawdź na 90minut</button>' : ''}
+        ${etap === 'start' ? '<button class="gold" data-roczniki="sprawdz">Sprawdź na 90minut</button>' : ''}
         ${etap === 'wynik' && bledy.length ? '<button class="secondary" data-roczniki="sprawdz">Sprawdź ponownie</button>' : ''}
         ${etap === 'wynik' && wynik.niepewne.length ? `<button class="secondary" data-roczniki="zaznaczone" ${zaznaczone.size?'':'disabled'}>Zapisz zaznaczone (${zaznaczone.size})</button>` : ''}
+        ${etap === 'wynik' && wynik.rozne.length ? `<button class="secondary" data-roczniki="popraw" ${doPoprawy.size?'':'disabled'}>Popraw zaznaczone (${doPoprawy.size})</button>` : ''}
         ${etap === 'wynik' && wynik.pewne.length ? `<button class="gold" data-roczniki="pewne">Zapisz pewne (${wynik.pewne.length})</button>` : ''}
       </div></div>`;
     const klik = (co, fn)=>{ const b = overlay.querySelector<HTMLElement>(`[data-roczniki="${co}"]`); if(b) b.onclick = fn; };
@@ -5964,6 +5970,21 @@ function openRocznikiModal(){
     klik('sprawdz', ()=>{ void sprawdz(); });
     klik('pewne', ()=>{ void zapisz(wynik.pewne); });
     klik('zaznaczone', ()=>{ void zapisz([...zaznaczone].map(i=>wynik.niepewne[i])); });
+    klik('popraw', ()=>{ void zapisz([...doPoprawy].map(i=>wynik.rozne[i]), true); });
+    klik('wszystkie', ()=>{
+      const cale = doPoprawy.size === wynik.rozne.length;
+      doPoprawy.clear();
+      if(!cale) wynik.rozne.forEach((_,i)=>doPoprawy.add(i));
+      rysuj();
+    });
+    overlay.querySelectorAll<HTMLInputElement>('[data-roczniki-poprawa]').forEach(ch=>ch.onchange = ()=>{
+      const i = Number(ch.dataset.rocznikiPoprawa);
+      if(ch.checked) doPoprawy.add(i); else doPoprawy.delete(i);
+      const b = overlay.querySelector<HTMLButtonElement>('[data-roczniki="popraw"]');
+      if(b){ b.disabled = !doPoprawy.size; b.textContent = `Popraw zaznaczone (${doPoprawy.size})`; }
+      const w = overlay.querySelector<HTMLElement>('[data-roczniki="wszystkie"]');
+      if(w) w.textContent = doPoprawy.size === wynik.rozne.length ? 'Odznacz wszystkie' : 'Zaznacz wszystkie';
+    });
     const sel = overlay.querySelector<HTMLSelectElement>('#roczniki-zakres');
     if(sel) sel.onchange = ()=>{ zakres = sel.value; rysuj(); };
     overlay.querySelectorAll<HTMLInputElement>('[data-roczniki-wybor]').forEach(ch=>ch.onchange = ()=>{
@@ -5979,7 +6000,7 @@ function openRocznikiModal(){
   function zamknij(){ przerwij = true; overlay.remove(); render(); }
 
   async function sprawdz(){
-    etap = 'pracuje'; komunikat = ''; bledy = []; wynik = null; zaznaczone.clear();
+    etap = 'pracuje'; komunikat = ''; bledy = []; wynik = null; zaznaczone.clear(); doPoprawy.clear();
     const strony = ZAKRESY_ROCZNIKOW[zakres].strony, kadry = [];
     for(let i = 0; i < strony.length; i++){
       const [poziom, grupa] = strony[i];
@@ -6001,17 +6022,17 @@ function openRocznikiModal(){
       id: x.id, imie: x.firstName || '', nazwisko: x.lastName || '', klubId: x.clubId, klub: wgId.get(x.clubId).nazwa,
       poziom: wgId.get(x.clubId).poziom, rocznik: rocznikZawodnika(x), m90Id: String((x as any).m90Id || '') }));
     wynik = dopasujRoczniki(karty, kadry, polaczKluby(kluby, kadry, toSamKlubNazwa), new Date().getFullYear());
-    if(!wynik.pewne.length && !wynik.niepewne.length) komunikat = 'Nie znalazłem nowych dat urodzenia.';
+    if(!wynik.pewne.length && !wynik.niepewne.length && !wynik.rozne.length) komunikat = 'Nie znalazłem nic do uzupełnienia ani poprawy.';
     etap = 'wynik'; rysuj();
   }
 
-  async function zapisz(trafienia){
+  async function zapisz(trafienia, poprawa = false){
     etap = 'pracuje'; opis = `Zapisuję: ${trafienia.length}`; komunikat = ''; rysuj();
     const przed = [];
     trafienia.forEach(({karta, wpis})=>{
       const z = DB.players.find(x=>x.id===karta.id);
-      // W czasie sprawdzania ktoś mógł wpisać rocznik ręcznie — jego wpis zostaje.
-      if(!z || rocznikZawodnika(z)) return;
+      // W czasie sprawdzania ktoś mógł zmienić rocznik ręcznie — jego wpis zostaje.
+      if(!z || rocznikZawodnika(z) !== (poprawa ? karta.rocznik : '')) return;
       przed.push({ z, birthDate: z.birthDate, birthYear: z.birthYear });
       z.birthDate = wpis.data; z.birthYear = wpis.data.slice(0,4);
     });
@@ -6021,9 +6042,12 @@ function openRocznikiModal(){
       komunikat = 'Nie udało się zapisać. Spróbuj jeszcze raz.' + powodNieudanegoZapisu();
     } else {
       const zapisane = new Set(trafienia.map(t=>t.karta.id));
+      const pewnePrzed = wynik.pewne;
       wynik.pewne = wynik.pewne.filter(t=>!zapisane.has(t.karta.id));
       wynik.niepewne = wynik.niepewne.filter(t=>!zapisane.has(t.karta.id));
-      zaznaczone.clear();
+      wynik.rozne = wynik.rozne.filter(t=>!zapisane.has(t.karta.id));
+      // Zapis jednej listy nie gasi zaznaczeń na drugiej.
+      if(poprawa) doPoprawy.clear(); else if(trafienia !== pewnePrzed) zaznaczone.clear();
       komunikat = `Zapisane roczniki: ${przed.length}.`;
     }
     etap = 'wynik';
@@ -6094,7 +6118,7 @@ function viewPotencjal(){
     <p>Od ${KLASY.A.od} punktów: ${KLASY.A.nazwa}. Od ${KLASY.B.od}: ${KLASY.B.nazwa}. Niżej: ${KLASY.C.nazwa}. Wagi są umowne. Wynik mówi, kogo obejrzeć najpierw, a nie ile zawodnik jest wart.</p>
   </details>
   <p class="note" style="margin:0 0 10px;">Zawodników na liście: ${lista.length}${zawezone ? ` / ${wszyscy.length}` : ''}${bezRocznika ? `. Poza listą: ${bezRocznika} grających regularnie bez wpisanego rocznika.` : ''}
-    ${bezRocznika && !czyKlient() ? '<button class="secondary" data-action="roczniki-90minut">Uzupełnij roczniki z 90minut</button>' : ''}</p>
+    ${!czyKlient() ? '<button class="secondary" data-action="roczniki-90minut">Uzupełnij roczniki z 90minut</button>' : ''}</p>
   <div class="card tabela-przewijana potencjal-tabela" style="padding:0;">
     <table>
       <thead><tr><th style="width:34px;text-align:right;">Lp.</th><th>Zawodnik</th><th style="text-align:right;">Wiek</th><th>Pozycja</th><th>Klub</th>

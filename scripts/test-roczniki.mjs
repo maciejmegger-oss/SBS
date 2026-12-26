@@ -53,7 +53,15 @@ sprawdz("inny klub", stan(karta("a", "Filip", "Rezerwowy")) === "0/1/0");
 sprawdz("jedna litera różnicy", stan(karta("a", "Mateusz", "Żołnieczko")) === "0/1/0");
 sprawdz("sam inicjał", stan(karta("a", "J.", "Kowalski")) === "0/1/0");
 
-console.log("\n5. Bez trafienia");
+console.log("\n5. Inny rocznik niż na 90minut");
+const rozne = (...karty) => licz(...karty).rozne.map((t) => t.karta.id).join();
+sprawdz("różnica trafia na osobną listę, nie do pewnych", rozne(karta("a", "Jan", "Kowalski", { rocznik: "2004" })) === "a" && stan(karta("a", "Jan", "Kowalski", { rocznik: "2004" })) === "0/0/0");
+sprawdz("zgodny rocznik i brak daty milczą", rozne(karta("a", "Jan", "Kowalski", { rocznik: "2003" }), karta("b", "Bez", "Daty", { rocznik: "2003" })) === "");
+sprawdz("imiennicy w kadrze milczą", rozne(karta("a", "Piotr", "Bliźniak", { rocznik: "2004" })) === "");
+sprawdz("druga kartoteka z innym rocznikiem milczy", rozne(karta("a", "Adam", "Dwukrotny", { rocznik: "2003" }), karta("b", "Adam", "Dwukrotny", { rocznik: "2002" })) === "");
+sprawdz("inny numer profilu i inny klub milczą", rozne(karta("a", "Tomasz", "Numer", { rocznik: "2002", m90Id: "999" }), karta("b", "Filip", "Rezerwowy", { rocznik: "2005" })) === "");
+
+console.log("\n6. Bez trafienia");
 sprawdz("inne imię, to samo nazwisko", stan(karta("a", "Krzysztof", "Kowalski")) === "0/0/1");
 sprawdz("samo nazwisko", stan(karta("a", "", "Kowalski")) === "0/0/1");
 sprawdz("wpis bez daty albo z datą niemożliwą", stan(karta("a", "Bez", "Daty"), karta("b", "Stary", "Pomylony")) === "0/0/2");

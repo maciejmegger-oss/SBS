@@ -106,5 +106,22 @@ export function dopasujRoczniki(karty: Karta[], kadry: KadraKlubu[], klubNa90: M
     }
     bez.push(karta);
   });
-  return { pewne, niepewne, bez };
+
+  // ROCZNIK WPISANY, ALE INNY NIŻ NA 90MINUT. Te same ostre warunki co przy pewnych; przy imienniku
+  // w klubie albo innym profilu milczymy, bo różnica może znaczyć po prostu inną osobę.
+  const rozne: Trafienie[] = [];
+  karty.filter(k => k.rocznik).forEach(karta => {
+    const kadra = klubNa90.get(karta.klubId), slowa = slowaNazwy(nazwaKarty(karta));
+    if (!kadra || slowa.length < 2) return;
+    let kandydaci = kadra.zawodnicy.filter(w => klucz(w.nazwa) === slowa.join(' '));
+    if (!kandydaci.length) kandydaci = kadra.zawodnicy.filter(w => zawieraSie(slowa, slowaNazwy(w.nazwa)));
+    const wpis = kandydaci[0];
+    if (kandydaci.length !== 1 || !dobraData(wpis) || rok(wpis) === karta.rocznik) return;
+    if (karta.m90Id && karta.m90Id !== wpis.id) return;
+    const slowaWpisu = slowaNazwy(wpis.nazwa);
+    if ((wKlubie.get(karta.klubId) || []).some(k => k.id !== karta.id && k.rocznik !== karta.rocznik
+      && (klucz(nazwaKarty(k)) === slowaWpisu.join(' ') || zawieraSie(slowaNazwy(nazwaKarty(k)), slowaWpisu)))) return;
+    rozne.push({ karta, wpis, klub90: kadra.nazwa, powod: '' });
+  });
+  return { pewne, niepewne, bez, rozne };
 }
