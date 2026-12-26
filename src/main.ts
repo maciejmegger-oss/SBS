@@ -9151,6 +9151,7 @@ function openProtokolMeczuModal(clubId, tekstZZewnatrz, zrodloLnp){
     const czesci = bezRocznikow.split(/^###\s*PROTOKOL:.*$/m).map(t=>t.trim()).filter(Boolean);
     // GRUPA, W KTÓREJ PRACUJESZ, ROZSTRZYGA WĄTPLIWOŚCI. „Pogoń" jest i w Barlinku, i w Lęborku,
     // i w Szczecinie; bez wskazania grupy dorobek mógłby trafić do klubu z drugiego końca Polski.
+    odswiezIndeksy();   // kadry mogły przed chwilą dopisać zawodników
     const wyniki = (czesci.length ? czesci : [tekst]).map((t,i)=>przetworzProtokolLnp(t, adresy[i] || '', grupa));
     const dobre = wyniki.filter(w=>!w.blad);
     if(!dobre.length){ komunikat = komunikatHerbow + komunikatKadr + (wyniki[0].blad || 'Nie rozpoznałem protokołu.'); wynik = null; rysuj(); return; }
@@ -24971,7 +24972,7 @@ function przetworzProtokolLnp(rawText, adresMeczu, grupaOkna){
     const uSiebieStrona = druzyny[0] === nazwa;
 
     // Kadra klubu raz na drużynę: przy 16 grupach szukanie każdego nazwiska w całej bazie trwało minuty.
-    const kadraKlubu = DB.players.filter(p=>p.clubId===klub.id);
+    const kadraKlubu = zawodnicyKlubu(klub.id);
     const wiersze = dane.zawodnicy.map(z=>{
       const zawodnik = kadraKlubu.find(p=> importNorm(p.firstName+p.lastName) === importNorm(z.firstName+z.lastName));
       // TA SAMA REGUŁA CO PRZY ZAPISIE — inaczej okno pokazywałoby jako nowe mecze, których zapis

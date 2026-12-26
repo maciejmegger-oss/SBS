@@ -33,6 +33,7 @@ const js = transformSync(kod, { loader: "ts" }).code;
 // Drużyny z protokołu podstawiamy wprost — rozbiór składów ma własne testy.
 const zbuduj = (DB, tabeleLig) => new Function("DB", "tabeleLig", `
   const wielkoscKartoteki = ()=> 0;
+  const zawodnicyKlubu = (id)=> DB.players.filter((p)=> p.clubId === id);
   const zdarzeniaZProtokolu = ()=> [];
   const nazwyDruzynZProtokolu = (t)=> t.split('\\n')[1].split(' vs ');
   const kluczProtokolu = (d, t, a)=> a;
