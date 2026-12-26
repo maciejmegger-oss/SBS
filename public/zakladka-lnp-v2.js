@@ -1,6 +1,6 @@
 (function(){
 
-var SBS_ZBIERACZ="v54 z 06.10.2026";
+var SBS_ZBIERACZ="v55 z 26.12.2026";
 var SBS_ADRES=(typeof window!=='undefined'&&window.__SBS_ADRES)?window.__SBS_ADRES:"";
 var STRONA_STARTOWA=location.href;
 
@@ -37,6 +37,28 @@ var ostatnioLinkow = 0, ostatnioWierszy = 0, ostatnioKrokow = 0;
 var CZAS_STARTU = 0;                       // ustawiany w start(), zeby liczyc od pierwszego ruchu
 var PRZERWANO_CZASEM = false;
 function minelo(){ return CZAS_STARTU ? (new Date().getTime() - CZAS_STARTU) : 0; }
+// "Wyczysc zebrane" uniewaznia ten przebieg. Bez tego mecz, ktory akurat sie wczytywal, zapisywal
+// caly bufor z powrotem i czyszczenie wygladalo na niedzialajace (zgloszenie 26.12.2026).
+var UNIEWAZNIONY = false;
+function zapiszBufor(){ if(UNIEWAZNIONY) return; try{ localStorage.setItem(KLUCZ, JSON.stringify(zebrane)); }catch(e){} }
+function wyczyscBufor(){
+ var ile = zebrane.length;
+ PRZERWANO_CZASEM = true; ZBIERAM = false; UNIEWAZNIONY = true;
+ try{ localStorage.removeItem(KLUCZ); }catch(e){}
+ zebrane = [];
+ // Potwierdzenie ZASTEPUJE panel. Dotad szlo do linijki postepu, ktorej w tym panelu juz nie ma,
+ // a przycisk "Wyslij do SBS" zostawal i wysylal to, co wlasnie wyczyszczono.
+ box.textContent = '';
+ var info = document.createElement('div');
+ info.style.cssText = 'margin-bottom:10px;line-height:1.45';
+ info.textContent = 'SBS ' + SBS_ZBIERACZ + ': wyczyscilem zebrane protokoly (' + ile + '). Bufor jest pusty. Zeby zbierac od nowa, wejdz na liste meczow wlasciwej grupy i kliknij zakladke.';
+ box.appendChild(info);
+ var ok = document.createElement('button');
+ ok.textContent = 'Zamknij';
+ ok.style.cssText = 'display:block;width:100%;padding:6px;border:1px solid rgba(246,243,234,.35);border-radius:6px;background:transparent;color:#F6F3EA;font:13px sans-serif;cursor:pointer';
+ ok.onclick = function(){ box.remove(); };
+ box.appendChild(ok);
+}
 function zaDlugo(){ return PRZERWANO_CZASEM; }   // tylko recznie: przycisk "Przerwij"
 
 // PORoWNUJEMY CALY ADRES, NIE SAMA SCIEZKE.
@@ -189,7 +211,7 @@ przyciskHerby.onclick=function(){
  var byl=false;
  for(var q=0;q<zebrane.length;q++){ if(zebrane[q].indexOf('### KLUBY\n')===0){ zebrane[q]=wpis; byl=true; break; } }
  if(!byl) zebrane.push(wpis);
- try{ localStorage.setItem(KLUCZ, JSON.stringify(zebrane)); }catch(e){}
+ zapiszBufor();
  przyciskHerby.textContent='Wysylam '+lista.length+' herbow...';
  // PANEL ZOSTAJE PO WYSLANIU HERBOW.
  //
@@ -258,6 +280,8 @@ function zdarzenia(d){try{
 
 if(!/laczynaspilka\.pl/.test(location.host)){box.remove();alert('SBS '+SBS_ZBIERACZ+': to nie jest strona Laczy nas pilka.');return;}
 var KLUCZ='sbs_protokoly_hurt';
+// Drugie klikniecie zakladki konczy poprzedni przebieg — inaczej oba pisza do tego samego bufora.
+try{ if(window.__SBS_ZATRZYMAJ) window.__SBS_ZATRZYMAJ(); }catch(e){}
 if(window.event&&window.event.shiftKey){try{localStorage.removeItem(KLUCZ);}catch(e){}alert('SBS '+SBS_ZBIERACZ+': wyczyscilem zebrane protokoly.');return;}
 
 // ADRESY MECZOW Z LISTY POD TABELA — BEZ OPUSZCZANIA STRONY.
@@ -367,7 +391,7 @@ function przejdzPoMeczach(gotowe){
    if(zebrane[q].indexOf('### PROTOKOL: ' + url + '\n') === 0){ zebrane[q] = wpis; return true; }
   }
   zebrane.push(wpis);
-  try{ localStorage.setItem(KLUCZ, JSON.stringify(zebrane)); }catch(e){}
+  zapiszBufor();
   zebranychTu++;
   return true;
  }
@@ -577,6 +601,7 @@ function adresyZApi(gotowe){
 
 var pominietych=0;
 var zebrane=[];try{zebrane=JSON.parse(localStorage.getItem(KLUCZ)||'[]');}catch(e){zebrane=[];}
+try{ window.__SBS_ZATRZYMAJ=function(){ zapiszBufor(); PRZERWANO_CZASEM=true; ZBIERAM=false; UNIEWAZNIONY=true; koniec.pokazano=true; if(box.parentNode) box.remove(); }; }catch(e){}
 var bylo=zebrane.length, linki=[], i=0, kolejek=1, czekam=0, doliczen=0, rozwiniete=false, probowanoKlikac=false, wierszyNaEkranie=0, zakladkaNr=0;
 
 // ILE MECZOW MIALO WEJSC — zeby panel mowil "8 z 8", a nie samo "zebrano 3".
@@ -890,7 +915,7 @@ function zbierzZeStronyDruzyny(gotowe){
     var byl=false;
     for(var q=0;q<zebrane.length;q++){ if(zebrane[q].indexOf('### PROTOKOL: '+w.adres+'\n')===0){ zebrane[q]=wpis; byl=true; break; } }
     if(!byl){ zebrane.push(wpis); dodanych++; }
-    try{ localStorage.setItem(KLUCZ, JSON.stringify(zebrane)); }catch(e){}
+    zapiszBufor();
    }
    nr++; nieudane=0;
    setTimeout(dalej, 250);
@@ -973,7 +998,7 @@ function zbierzGrupePrzezDruzyny(gotowe){
      var byl=false;
      for(var q=0;q<zebrane.length;q++){ if(zebrane[q].indexOf('### PROTOKOL: '+w.adres+'\n')===0){ zebrane[q]=wpis; byl=true; break; } }
      if(!byl){ zebrane.push(wpis); dodanych++; }
-     try{ localStorage.setItem(KLUCZ, JSON.stringify(zebrane)); }catch(e){}
+     zapiszBufor();
     }
     // Kazdy odczytany mecz dokłada obie druzyny do kolejki — tak rozwija sie cala grupa.
     (w.druzynyZMeczu||[]).forEach(function(d){ if(!zrobione[d] && doZrobienia.indexOf(d)<0) doZrobienia.push(d); });
@@ -1137,7 +1162,7 @@ function start(){
     var bylH=false;
     for(var qh=0;qh<zebrane.length;qh++){ if(zebrane[qh].indexOf('### KLUBY\n')===0){ zebrane[qh]=wpisH; bylH=true; break; } }
     if(!bylH) zebrane.push(wpisH);
-    try{ localStorage.setItem(KLUCZ, JSON.stringify(zebrane)); }catch(e){}
+    zapiszBufor();
    }
   }catch(e){}
   linia.textContent='SBS '+SBS_ZBIERACZ+': na ekranie '+ileWierszy+' rozegranych meczow - zbieram protokoly';
@@ -1199,11 +1224,7 @@ function start(){
   var czysc=document.createElement('button');
   czysc.textContent='Wyczysc zebrane ('+zebrane.length+')';
   czysc.style.cssText='display:block;width:100%;padding:8px;margin-bottom:6px;border:0;border-radius:6px;background:#C9A227;color:#16302A;font:600 13px sans-serif;cursor:pointer';
-  czysc.onclick=function(){
-   try{localStorage.removeItem(KLUCZ);}catch(e){}
-   zebrane=[];
-   linia.textContent='SBS '+SBS_ZBIERACZ+': wyczyscilem bufor. Wejdz na liste meczow wlasciwej grupy i kliknij zakladke.';
-  };
+  czysc.onclick=wyczyscBufor;
   box.appendChild(czysc);
   var x=document.createElement('button');
   x.textContent='Zamknij';
@@ -1230,11 +1251,14 @@ var nieudanych = 0, nieudaneUrl = [];
 // Protokoly zdjete z jednym skladem — do ponowienia razem z tymi, ktore nie weszly wcale.
 var polowiczneUrl = [];
 function nastepny(){
+ // "Przerwij" pokazywalo panel, a zbieranie szlo dalej w tle.
+ if(zaDlugo()) return;
  zanotujMecze(linki);
  if(i>=linki.length){ poKolejce(); return; }
  wczytajMecz(linki[i], 0);
 }
 function wczytajMecz(url, podejscie){
+ if(zaDlugo()) return;
  linia.textContent='SBS '+SBS_ZBIERACZ+': kolejka '+kolejek+' - protokoly '+i+'/'+linki.length
   +(podejscie?' (podejscie '+(podejscie+1)+')':'')+' (razem '+zebrane.length+')';
  var f=document.createElement('iframe');
@@ -1242,6 +1266,7 @@ function wczytajMecz(url, podejscie){
  f.src=url;document.body.appendChild(f);
  var prob=0;
  var t=setInterval(function(){
+  if(zaDlugo()){ clearInterval(t); f.remove(); return; }
   prob++;
   var txt='';
   try{txt=(f.contentDocument&&f.contentDocument.body)?f.contentDocument.body.innerText:'';}catch(e){txt='';}
@@ -1424,7 +1449,7 @@ function zbierzAdresyPrzezKlikanie(gotowe){
  dalej();
 }
 function poKolejce(){
- try{localStorage.setItem(KLUCZ,JSON.stringify(zebrane));}catch(e){}
+ zapiszBufor();
  var swieze=zbierzLinki().filter(function(u){
   for(var q=0;q<zebrane.length;q++) if(zebrane[q].indexOf('### PROTOKOL: '+u+'\n')===0) return false;
   return true;
@@ -1792,7 +1817,7 @@ function koniec(){
   });
   return;
  }
- try{localStorage.setItem(KLUCZ,JSON.stringify(zebrane));}catch(e){}
+ zapiszBufor();
  // Kolejnosc blokow ma znaczenie: SBS czyta „### ROCZNIKI" jako wszystko do konca tekstu,
  // wiec kadry musza stac przed nim.
  var tresc=zebrane.join('\n\n')+blokKadr()+blokRocznikow();
@@ -1902,11 +1927,7 @@ function koniec(){
  var wyczysc=document.createElement('button');
  wyczysc.textContent='Wyczysc zebrane ('+zebrane.length+')';
  wyczysc.style.cssText='display:block;width:100%;padding:6px;margin-bottom:6px;border:1px solid rgba(246,243,234,.35);border-radius:6px;background:transparent;color:#F6F3EA;font:13px sans-serif;cursor:pointer';
- wyczysc.onclick=function(){
-  try{localStorage.removeItem(KLUCZ);}catch(e){}
-  zebrane=[];
-  linia.textContent='SBS '+SBS_ZBIERACZ+': wyczyscilem zebrane protokoly. Kliknij zakladke jeszcze raz, zeby zebrac te grupe od nowa.';
- };
+ wyczysc.onclick=wyczyscBufor;
  box.appendChild(wyczysc);
  var zamknij=document.createElement('button');
  zamknij.textContent='Zamknij';

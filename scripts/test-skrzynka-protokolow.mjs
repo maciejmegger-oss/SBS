@@ -34,7 +34,7 @@ sprawdz("nowa zbiórka nadpisuje poprzednią (to skrzynka, nie archiwum)",
 console.log("\n2. Zakładka wysyła też tam");
 sprawdz("wysyłka na serwer obok schowka i okna", /api\/wklejka-lnp/.test(zakladka));
 sprawdz("nie czeka na odpowiedź — to droga zapasowa", /\.catch\(function\(\)\{\}\)/.test(zakladka));
-sprawdz("wersja zakładki podbita, żeby panel pokazał nową", /SBS_ZBIERACZ="v54 z 06\.10\.2026"/.test(zakladka));
+sprawdz("wersja zakładki podbita, żeby panel pokazał nową", /SBS_ZBIERACZ="v55 z 26\.12\.2026"/.test(zakladka));
 
 console.log("\n3. Aplikacja odbiera jednym kliknięciem");
 sprawdz("przycisk w oknie protokołów", /data-x="ze-skrzynki"/.test(app));
