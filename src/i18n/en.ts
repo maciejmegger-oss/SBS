@@ -847,4 +847,8 @@ export const EN: Record<string, string> = {
   'Ocena: wszystkie': 'Rating: all',
   'Menedżer: wszystkie': 'Agent: all',
   'Raport: wszystkie': 'Report: all',
+  'Uzupełnij roczniki z 90minut': 'Fill in birth years from 90minut',
+  'Roczniki z 90minut': 'Birth years from 90minut',
+  'Uzupełniam tylko puste daty urodzenia i roczniki. Tego, co już wpisano, nie zmieniam.': 'Only empty birth dates and years are filled in. Existing entries stay unchanged.',
+  'Sprawdź na 90minut': 'Check on 90minut',
 };

@@ -13,6 +13,7 @@ import { plikFlagi } from "./data/flagi";
 import { OBSZARY_PROFILU, LEGENDA_OCENY, DRABINA_NOTOWANIA } from "./data/profil-kompetencji";
 import { prognozaZawodnika, poziomBezGrupy } from "./prognoza";
 import { ocenPotencjal, poziomSeniorski, KLASY, OKNA_SZCZYTU, WIEK_OD, MIN_MINUT_SEZONU, MIN_MINUT_DAWNIEJ } from "./potencjal";
+import { dopasujRoczniki, polaczKluby } from "./roczniki";
 import { PROFILE_POZYCJI, profilDlaNumeru, profilPoKodzie } from "./data/profil-pozycje";
 import { parsujSklad, podzielNaDruzyny } from "./domain/sklad";
 import { SKLADY_MECZOWE } from "./data/sklady-meczowe";
@@ -5906,6 +5907,135 @@ function listaPotencjalu(){
   return { lista, bezRocznika };
 }
 
+// ROCZNIKI Z KADR NA 90MINUT.
+//
+// Zawodnik bez rocznika nie wchodzi do Potencjału, choćby grał co tydzień. Kadra klubu na 90minut
+// podaje daty urodzenia całego zespołu naraz. Dopasowanie siedzi w src/roczniki.ts: pewne idą do
+// zapisu jednym przyciskiem, niepewne zaznacza człowiek. Uzupełniamy wyłącznie puste pola.
+const ZAKRESY_ROCZNIKOW = {
+  szczebel: { nazwa: 'Ekstraklasa, I liga, II liga', strony: [['Ekstraklasa',0],['I liga',0],['II liga',0]] },
+  trzecia: { nazwa: 'III liga', strony: [0,1,2,3].map(g=>['III liga',g]) },
+  czwarta: { nazwa: 'IV liga', strony: Array.from({length:16}, (_,g)=>['IV liga',g]) },
+};
+function openRocznikiModal(){
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  let zakres = 'szczebel', etap = 'start', opis = '', przerwij = false, komunikat = '';
+  let wynik: any = null, bledy: string[] = [];
+  const zaznaczone = new Set<number>();
+  const gra = (id)=>{ const p = DB.players.find(x=>x.id===id); return !!p && minutySezonu(p) >= MIN_MINUT_SEZONU; };
+  const poziomy = ()=> new Set(ZAKRESY_ROCZNIKOW[zakres].strony.map(s=>s[0]));
+  const doUzupelnienia = ()=>{
+    const p = poziomy();
+    return DB.players.filter(x=> !rocznikZawodnika(x) && p.has(poziomSeniorski(ligaZawodnika(x))));
+  };
+  const imie = (k)=> esc(`${k.nazwisko} ${k.imie}`.trim());
+  const profil = (w)=> `<a class="ext-link" href="http://www.90minut.pl/kariera.php?id=${esc(w.id)}" target="_blank" rel="noopener">${esc(w.nazwa)} ↗</a>`;
+
+  function rysuj(){
+    const brak = etap === 'start' ? doUzupelnienia() : [];
+    overlay.innerHTML = `<div class="modal roczniki-okno" style="max-width:720px;" role="dialog" aria-modal="true" aria-labelledby="roczniki-tytul">
+      <h3 id="roczniki-tytul">Roczniki z 90minut</h3>
+      <p class="note">Uzupełniam tylko puste daty urodzenia i roczniki. Tego, co już wpisano, nie zmieniam.</p>
+      ${etap === 'start' ? `
+        <label class="field" for="roczniki-zakres">Rozgrywki</label>
+        <select id="roczniki-zakres">${Object.keys(ZAKRESY_ROCZNIKOW).map(k=>`<option value="${k}" ${k===zakres?'selected':''}>${esc(ZAKRESY_ROCZNIKOW[k].nazwa)}</option>`).join('')}</select>
+        <p>Bez rocznika: <strong>${brak.length}</strong>, w tym grających regularnie: <strong>${brak.filter(p=>minutySezonu(p) >= MIN_MINUT_SEZONU).length}</strong>.</p>` : ''}
+      ${etap === 'pracuje' ? `<p role="status">${esc(opis)}</p>` : ''}
+      ${komunikat ? `<p role="status"><strong>${esc(komunikat)}</strong></p>` : ''}
+      ${bledy.length ? `<p class="note" style="color:var(--clay-dark);">Nie pobrałem: ${esc(bledy.join('; '))}. Uruchom sprawdzanie jeszcze raz, żeby je uzupełnić.</p>` : ''}
+      ${wynik && etap !== 'pracuje' ? `
+        ${wynik.pewne.length ? `<details class="obs-item"><summary>Pewne: <strong>${wynik.pewne.length}</strong>, w tym grających regularnie: ${wynik.pewne.filter(t=>gra(t.karta.id)).length}</summary>
+          <div class="roczniki-lista">${wynik.pewne.map(t=>`<div>${imie(t.karta)} <strong>${esc(t.wpis.data)}</strong> <span class="note">${esc(t.karta.klub)}</span></div>`).join('')}</div></details>` : ''}
+        ${wynik.niepewne.length ? `<div class="obs-item"><div>Niepewne: <strong>${wynik.niepewne.length}</strong>. Zaznacz te, które się zgadzają.</div>
+          <div class="roczniki-lista">${wynik.niepewne.map((t,i)=>`<label class="roczniki-wybor"><input type="checkbox" data-roczniki-wybor="${i}" ${zaznaczone.has(i)?'checked':''}>
+            <span>${imie(t.karta)} <span class="note">${esc(t.karta.klub)}</span><br>${profil(t.wpis)} <strong>${esc(t.wpis.data)}</strong> <span class="note">${esc(t.klub90)} &middot; ${esc(t.powod)}</span></span></label>`).join('')}</div></div>` : ''}
+        ${wynik.bez.length ? `<details class="obs-item"><summary>Bez daty na 90minut: <strong>${wynik.bez.length}</strong>, w tym grających regularnie: ${wynik.bez.filter(k=>gra(k.id)).length}</summary>
+          <div class="roczniki-lista">${wynik.bez.map(k=>`<div>${imie(k)} <span class="note">${esc(k.klub)}</span></div>`).join('')}</div></details>` : ''}` : ''}
+      <div class="modal-actions">
+        <button class="secondary" data-roczniki="zamknij">${etap === 'pracuje' ? 'Przerwij' : 'Zamknij'}</button>
+        ${etap === 'start' && brak.length ? '<button class="gold" data-roczniki="sprawdz">Sprawdź na 90minut</button>' : ''}
+        ${etap === 'wynik' && bledy.length ? '<button class="secondary" data-roczniki="sprawdz">Sprawdź ponownie</button>' : ''}
+        ${etap === 'wynik' && wynik.niepewne.length ? `<button class="secondary" data-roczniki="zaznaczone" ${zaznaczone.size?'':'disabled'}>Zapisz zaznaczone (${zaznaczone.size})</button>` : ''}
+        ${etap === 'wynik' && wynik.pewne.length ? `<button class="gold" data-roczniki="pewne">Zapisz pewne (${wynik.pewne.length})</button>` : ''}
+      </div></div>`;
+    const klik = (co, fn)=>{ const b = overlay.querySelector<HTMLElement>(`[data-roczniki="${co}"]`); if(b) b.onclick = fn; };
+    klik('zamknij', zamknij);
+    klik('sprawdz', ()=>{ void sprawdz(); });
+    klik('pewne', ()=>{ void zapisz(wynik.pewne); });
+    klik('zaznaczone', ()=>{ void zapisz([...zaznaczone].map(i=>wynik.niepewne[i])); });
+    const sel = overlay.querySelector<HTMLSelectElement>('#roczniki-zakres');
+    if(sel) sel.onchange = ()=>{ zakres = sel.value; rysuj(); };
+    overlay.querySelectorAll<HTMLInputElement>('[data-roczniki-wybor]').forEach(ch=>ch.onchange = ()=>{
+      const i = Number(ch.dataset.rocznikiWybor);
+      // Jedna kartoteka, jedna data: zaznaczenie drugiego kandydata odznacza poprzedniego.
+      if(ch.checked) [...zaznaczone].forEach(j=>{ if(wynik.niepewne[j].karta.id === wynik.niepewne[i].karta.id) zaznaczone.delete(j); });
+      if(ch.checked) zaznaczone.add(i); else zaznaczone.delete(i);
+      overlay.querySelectorAll<HTMLInputElement>('[data-roczniki-wybor]').forEach(x=>{ x.checked = zaznaczone.has(Number(x.dataset.rocznikiWybor)); });
+      const b = overlay.querySelector<HTMLButtonElement>('[data-roczniki="zaznaczone"]');
+      if(b){ b.disabled = !zaznaczone.size; b.textContent = `Zapisz zaznaczone (${zaznaczone.size})`; }
+    });
+  }
+  function zamknij(){ przerwij = true; overlay.remove(); render(); }
+
+  async function sprawdz(){
+    etap = 'pracuje'; komunikat = ''; bledy = []; wynik = null; zaznaczone.clear();
+    const strony = ZAKRESY_ROCZNIKOW[zakres].strony, kadry = [];
+    for(let i = 0; i < strony.length; i++){
+      const [poziom, grupa] = strony[i];
+      const nazwa = String(poziom) + (strony.length > 3 ? `, strona ${Number(grupa)+1}` : '');
+      opis = `Pobieram kadry: ${nazwa} (${i+1} z ${strony.length})`; rysuj();
+      try{
+        const odp = await fetch(`/api/roczniki-90minut?poziom=${encodeURIComponent(poziom)}&grupa=${grupa}`, { signal: AbortSignal.timeout(120000) });
+        const d = await odp.json().catch(()=>({ error: 'serwer nie zwrócił danych' }));
+        if(!odp.ok || d.error) throw new Error(d.error || ('kod ' + odp.status));
+        kadry.push(...d.kluby);
+        (d.bledy || []).forEach(b=> bledy.push(b.klub));
+      }catch(e){ bledy.push(`${nazwa}: ${String((e && (e as Error).message) || e)}`); }
+      if(przerwij) return;
+    }
+    const p = poziomy();
+    const kluby = DB.clubs.map(c=>({ id: c.id, nazwa: c.name || '', poziom: poziomSeniorski(c.league) })).filter(c=>p.has(c.poziom));
+    const wgId = new Map(kluby.map(c=>[c.id, c]));
+    const karty = DB.players.filter(x=>wgId.has(x.clubId)).map(x=>({
+      id: x.id, imie: x.firstName || '', nazwisko: x.lastName || '', klubId: x.clubId, klub: wgId.get(x.clubId).nazwa,
+      poziom: wgId.get(x.clubId).poziom, rocznik: rocznikZawodnika(x), m90Id: String((x as any).m90Id || '') }));
+    wynik = dopasujRoczniki(karty, kadry, polaczKluby(kluby, kadry, toSamKlubNazwa), new Date().getFullYear());
+    if(!wynik.pewne.length && !wynik.niepewne.length) komunikat = 'Nie znalazłem nowych dat urodzenia.';
+    etap = 'wynik'; rysuj();
+  }
+
+  async function zapisz(trafienia){
+    etap = 'pracuje'; opis = `Zapisuję: ${trafienia.length}`; komunikat = ''; rysuj();
+    const przed = [];
+    trafienia.forEach(({karta, wpis})=>{
+      const z = DB.players.find(x=>x.id===karta.id);
+      // W czasie sprawdzania ktoś mógł wpisać rocznik ręcznie — jego wpis zostaje.
+      if(!z || rocznikZawodnika(z)) return;
+      przed.push({ z, birthDate: z.birthDate, birthYear: z.birthYear });
+      z.birthDate = wpis.data; z.birthYear = wpis.data.slice(0,4);
+    });
+    const ok = await savePlayersSome(przed.map(x=>x.z));
+    if(!ok){
+      przed.forEach(x=>{ x.z.birthDate = x.birthDate; x.z.birthYear = x.birthYear; });
+      komunikat = 'Nie udało się zapisać. Spróbuj jeszcze raz.' + powodNieudanegoZapisu();
+    } else {
+      const zapisane = new Set(trafienia.map(t=>t.karta.id));
+      wynik.pewne = wynik.pewne.filter(t=>!zapisane.has(t.karta.id));
+      wynik.niepewne = wynik.niepewne.filter(t=>!zapisane.has(t.karta.id));
+      zaznaczone.clear();
+      komunikat = `Zapisane roczniki: ${przed.length}.`;
+    }
+    etap = 'wynik';
+    if(przerwij){ render(); return; }
+    rysuj();
+  }
+
+  overlay.addEventListener('click', e=>{ if(e.target === overlay && etap !== 'pracuje') zamknij(); });
+  document.body.appendChild(overlay);
+  rysuj();
+}
+
 function viewPotencjal(){
   const { lista: wszyscy, bezRocznika } = listaPotencjalu();
   const f = potencjalFiltr;
@@ -5963,7 +6093,8 @@ function viewPotencjal(){
     <p><strong>Skąd granice wieku:</strong> dziewięć kadr z sezonu 2026/27 (Arsenal, Como, Sporting, Porto, Benfica, Eintracht, Dortmund, Ajax, Feyenoord). Zawodnicy do 25 lat to 62% widocznych nazwisk i 67% wartości rynkowej. Najwcześniej drożeją skrzydłowi (średnio 22 lata, licząc wartością), potem pomocnicy i boczni obrońcy (24), stoperzy (25), napastnicy (26) i bramkarze (28).</p>
     <p>Od ${KLASY.A.od} punktów: ${KLASY.A.nazwa}. Od ${KLASY.B.od}: ${KLASY.B.nazwa}. Niżej: ${KLASY.C.nazwa}. Wagi są umowne. Wynik mówi, kogo obejrzeć najpierw, a nie ile zawodnik jest wart.</p>
   </details>
-  <p class="note" style="margin:0 0 10px;">Zawodników na liście: ${lista.length}${zawezone ? ` / ${wszyscy.length}` : ''}${bezRocznika ? `. Poza listą: ${bezRocznika} grających regularnie bez wpisanego rocznika.` : ''}</p>
+  <p class="note" style="margin:0 0 10px;">Zawodników na liście: ${lista.length}${zawezone ? ` / ${wszyscy.length}` : ''}${bezRocznika ? `. Poza listą: ${bezRocznika} grających regularnie bez wpisanego rocznika.` : ''}
+    ${bezRocznika && !czyKlient() ? '<button class="secondary" data-action="roczniki-90minut">Uzupełnij roczniki z 90minut</button>' : ''}</p>
   <div class="card tabela-przewijana potencjal-tabela" style="padding:0;">
     <table>
       <thead><tr><th style="width:34px;text-align:right;">Lp.</th><th>Zawodnik</th><th style="text-align:right;">Wiek</th><th>Pozycja</th><th>Klub</th>
@@ -19533,6 +19664,7 @@ function attachHandlers(){
     potencjalFiltr[sel.dataset.potencjalFiltr] = sel.value; render();
   });
   main.querySelectorAll<HTMLElement>('[data-action="potencjal-wyczysc"]').forEach(b=>b.onclick=()=>{ potencjalFiltr = {...POTENCJAL_FILTR_PUSTY}; render(); });
+  main.querySelectorAll<HTMLElement>('[data-action="roczniki-90minut"]').forEach(b=>b.onclick=()=>openRocznikiModal());
   const metodaPotencjalu = main.querySelector<HTMLDetailsElement>('#potencjal-metoda');
   if(metodaPotencjalu) metodaPotencjalu.ontoggle = ()=>{ potencjalMetodaOtwarta = metodaPotencjalu.open; };
   pisanieZOdroczeniem(main.querySelector('#wolni-szukaj'), (v)=>{ wolniFiltr.szukaj = v; });
@@ -31619,7 +31751,7 @@ const AKCJE_BEZ_KLIENTA = new Set([
   'add-agent','edit-agent','save-agent','delete-agent','toggle-agent','agency-migrate',
   'add-setting','del-setting','remove-sponsor','save-tm-url','save-quick-stats',
   // 2. Aktualizacja danych
-  'refresh-stats','stats-90minut','stats-90minut-grupa','league-stats','league-stats-parse',
+  'roczniki-90minut','refresh-stats','stats-90minut','stats-90minut-grupa','league-stats','league-stats-parse',
   'pobierz-tabele','parse-stats','pm-parse-stats','paste-stats','paste-clubs','squad-stats-parse',
   'reset-squad-stats','import-squad','import-squad-stats','import-matches','import-klubow-ligi',
   'import-znicz-roster','protokoly-grupy','start-grupa','ponow-grupe','przerwij-grupe','zamknij-grupe',

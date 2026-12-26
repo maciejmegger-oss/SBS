@@ -443,6 +443,22 @@ export function parseKadraKlubu(html) {
   return [...out.values()];
 }
 
+// KADRA Z DATAMI URODZENIA (kadra.php). Wiersz: nazwisko z odnośnikiem do kariery, flaga, data „28.01.90".
+// Rok ma dwie cyfry: większy niż bieżący oznacza poprzednie stulecie. Brak daty zostaje pusty.
+export function parseKadraZDatami(html, rokTeraz = new Date().getFullYear()) {
+  const out = new Map();
+  for (const w of wiersze(html)) {
+    const a = w.match(/kariera\.php\?id=(\d+)[^>]*>([\s\S]*?)<\/a>/i);
+    const nazwa = a ? strip(a[2]) : "";
+    if (!nazwa || out.has(a[1])) continue;
+    const d = komorki(w).map(strip).map((k) => k.match(/^(\d{2})\.(\d{2})\.(\d{2})$/)).find(Boolean);
+    const rok = d ? (Number(d[3]) > rokTeraz % 100 ? 1900 : 2000) + Number(d[3]) : 0;
+    const poprawna = d && Number(d[2]) >= 1 && Number(d[2]) <= 12 && Number(d[1]) >= 1 && Number(d[1]) <= 31;
+    out.set(a[1], { id: a[1], nazwa, data: poprawna ? `${rok}-${d[2]}-${d[1]}` : "" });
+  }
+  return [...out.values()];
+}
+
 // Skład z protokołu meczu. Układ jest trzykolumnowy i stały: lewa komórka to gospodarze,
 // prawa to goście, środkowa jest pusta i tylko je rozdziela. Rodzaj kartki poznajemy po
 // atrybucie alt obrazka ("ŻK" / "CK") — tekstu przy nim nie ma.

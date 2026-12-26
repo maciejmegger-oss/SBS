@@ -106,6 +106,9 @@
   "functions": {
     "api/pjs-tydzien.js": {
       "maxDuration": 120
+    },
+    "api/roczniki-90minut.js": {
+      "maxDuration": 120
     }
   }
 }

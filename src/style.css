@@ -1809,5 +1809,9 @@ body.bez-kasowania #delete-selected-agencies-btn{
 .potencjal-skladniki summary,.potencjal-metoda summary{cursor:pointer;color:var(--heading);font-weight:600;}
 .potencjal-skladniki summary{font-size:12.5px;}
 .potencjal-skladniki div{font-size:12.5px;margin-top:6px;}
+.roczniki-lista{max-height:260px;overflow:auto;margin-top:8px;font-size:13px;line-height:1.6;}
+.roczniki-wybor{display:flex;gap:10px;align-items:flex-start;padding:6px 0;cursor:pointer;}
+.roczniki-wybor input{margin-top:4px;flex:none;width:auto;}
+.roczniki-okno summary{cursor:pointer;}
 .potencjal-metoda{margin-bottom:12px;}
 .potencjal-metoda p{margin:8px 0 0;font-size:13px;max-width:75ch;}
