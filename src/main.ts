@@ -8430,7 +8430,7 @@ function grupaZAdresuLnp(zrodlo){
   const bez = (u)=>String(u||'').split('#')[0].replace(/\/+$/,'');
   const cel = bez(zrodlo);
   if(!cel) return '';
-  const znana = Object.keys(GRUPY_CLJ_LNP).find(g=> parametrAdresu(zrodlo, 'group') === GRUPY_CLJ_LNP[g].group);
+  const znana = Object.keys(GRUPY_LNP).find(g=> parametrAdresu(zrodlo, 'group') === GRUPY_LNP[g].group);
   if(znana) return znana;
   const mapa = (DB.settings as any).lnpGrupy || {};
   for(const liga of Object.keys(mapa)){ if(bez(mapa[liga]) === cel) return liga; }
@@ -24465,31 +24465,53 @@ function dopasujKlubDoNazwy(nazwa, podpowiedzGrupa, poziom){
 // ogólne „/rozgrywki" — a ta strona domyślnie pokazuje Ekstraklasę. Z zewnątrz wyglądało to jak
 // awaria: „wybieram dolnośląską, a otwiera mi Ekstraklasę".
 //
-// GRUPY CLJ MAJĄ ADRES WPISANY NA STAŁE — ZAPAMIĘTANY BYWAŁ CUDZY (zgłoszenie 26.12.2026).
+// GRUPY CLJ I IV LIGI MAJĄ ADRES WPISANY NA STAŁE — ZAPAMIĘTANY BYWAŁ CUDZY (zgłoszenie 26.12.2026).
 //
 // Adres zapamiętuje się przy zapisie protokołów, a te potrafiły trafić do złej kategorii. Grupa
 // dostawała wtedy adres strony INNEJ grupy i nic go już nie poprawiało: „Otwórz kolejkę" w gr. II
 // otwierałoby gr. I, zbieranie przechodziłoby bez błędu, a liczby w gr. II stały w miejscu.
+// IV liga dołączyła tego samego dnia: bez adresu otwierała się strona z pustymi filtrami.
 // Identyfikatory sprawdzone na żywej stronie; obowiązują w tym jednym sezonie ŁNP.
-const SEZON_CLJ_LNP = '3c77d143-8010-4073-9842-d6b63365ffce';
-const GRUPY_CLJ_LNP: any = {
+const SEZON_LNP = '3c77d143-8010-4073-9842-d6b63365ffce';
+const GRUPY_LNP: any = {
   'CLJ U19': { subLeague: 'bf74d613-4cc6-4115-ad03-fac139dee351', group: '3c2a68d9-e3b8-4b25-86b6-59196944c54d' },
   'CLJ U17 gr. I': { subLeague: '8104ee44-740c-4f6c-8fc3-3bbcf2b3b0e7', group: 'fb1ec064-846b-476c-a212-47024ff2417b' },
   'CLJ U17 gr. II': { subLeague: '8104ee44-740c-4f6c-8fc3-3bbcf2b3b0e7', group: '5e4bdd67-2354-43fb-b57f-e8a51d00c3be' },
+  'IV liga (dolnośląska)': { voivodeship: 'c38a66b8-8d8e-49b9-8772-948c097d885a', group: '657d277f-8a61-4857-bb16-1eb8c34346cf' },
+  'IV liga (kujawsko-pomorska)': { voivodeship: '73b9a69f-d1d2-4e8c-89de-068ce5f2dab8', group: '0df3da4e-f8ff-4448-831f-079645f35d7b' },
+  'IV liga (lubelska)': { voivodeship: '2978fcfc-2ac9-4025-a43d-838a9ad6dafd', group: '34a1d13e-4634-412b-ba49-ebae781f1504' },
+  'IV liga (lubuska)': { voivodeship: 'c6673254-8514-49fb-9bba-bbd547b5bb2e', group: 'ae62cd25-c8de-4fb2-97a1-ae3541a385b1' },
+  'IV liga (łódzka)': { voivodeship: '0f4dfc28-4e2c-4a13-9c26-7af31f0da070', group: 'ad06609c-57c9-4ef4-9f66-edf3d6e94f86' },
+  'IV liga (małopolska)': { voivodeship: '143a5a9a-5aa8-4186-ac19-d39e1d198ddb', group: 'ebe9b41f-994a-48a3-89f2-69bf3038b0be' },
+  'IV liga (mazowiecka)': { voivodeship: 'a554e90e-7b0f-44fe-86ad-66837799d1d2', group: '326bc656-4139-4ba4-8807-b239531e9cff' },
+  'IV liga (opolska)': { voivodeship: '8c1512dc-b755-453a-ad98-a6428aba07b0', group: '75859d4a-3e42-4fe5-8f5c-dde35a85565e' },
+  'IV liga (podkarpacka)': { voivodeship: 'b1c48bc7-ffe2-4afd-a855-c64f82e3354f', group: '366b5b71-93f9-4eee-ba7f-3d740cb86031' },
+  'IV liga (podlaska)': { voivodeship: '1c13aaa2-7187-4ceb-aa3c-832a1ef9c951', group: '4e1b4531-ea39-47fa-9896-66a0585842f3' },
+  'IV liga (pomorska)': { voivodeship: 'fdc878a1-239c-4978-bcf3-0046cea3efe2', group: 'b9b774a1-1e48-4b67-b685-e61d3bf44e0a' },
+  'IV liga (śląska)': { voivodeship: '2ae4c8e9-0ba7-4fbf-aeb8-b6d4e50fcdc8', group: '3e3d1b03-38ff-4b1e-935f-83684cc03db8' },
+  'IV liga (świętokrzyska)': { voivodeship: '12c24fed-1532-4c7d-9ea0-c2a7203159f6', group: '0e86c2b3-75d3-483b-80a0-4f086352afc5' },
+  'IV liga (warmińsko-mazurska)': { voivodeship: '6fc32a12-577f-4d36-ab65-12b2aef365f8', group: '2820e642-1475-40f8-9489-13c742fbc63a' },
+  'IV liga (wielkopolska)': { voivodeship: 'fd118a32-2558-437c-a1d6-76a1f862e13d', group: 'ab0ab3cf-c164-450d-a07f-8b972bf7f970' },
+  'IV liga (zachodniopomorska)': { voivodeship: '75d98097-18ab-49b3-95b6-3201789e23c0', group: '058446f9-e560-439b-9058-e2d189e6a2d3' },
 };
 function parametrAdresu(adres, nazwa){
   try{ return new URL(String(adres||'')).searchParams.get(nazwa) || ''; }catch(e){ return ''; }
 }
-// Adres kolejki grupy. Zapisany wygrywa, chyba że w tym sezonie wskazuje inną grupę CLJ niż ta.
+// Adres kolejki grupy. Zapisany wygrywa, chyba że w tym sezonie wskazuje inną grupę niż ta.
 function adresGrupyLnp(grupa){
   const zapisany = String((DB.settings.lnpGrupy||{})[grupa] || '');
-  const znana = GRUPY_CLJ_LNP[grupa];
+  const znana = GRUPY_LNP[grupa];
   if(!znana) return zapisany;
   const sezon = parametrAdresu(zapisany, 'season');
-  if(zapisany && ((sezon && sezon !== SEZON_CLJ_LNP) || parametrAdresu(zapisany, 'group') === znana.group)) return zapisany;
-  return 'https://www.laczynaspilka.pl/rozgrywki?season=' + SEZON_CLJ_LNP
-    + '&leagueGroup=03155843-5705-436a-83e0-7715843fa860&leagueId=337bb869-0b42-484f-8eca-0c8842a13ec9'
-    + '&subLeague=' + znana.subLeague + '&enumType=LeagueAndPlay&group=' + znana.group + '&isAdvanceMode=false&genderType=Male';
+  if(zapisany && ((sezon && sezon !== SEZON_LNP) || parametrAdresu(zapisany, 'group') === znana.group)) return zapisany;
+  // IV liga siedzi na ŁNP w „Niższych ligach" i oprócz grupy potrzebuje województwa.
+  const woj = znana.voivodeship;
+  return 'https://www.laczynaspilka.pl/rozgrywki?season=' + SEZON_LNP
+    + '&leagueGroup=' + (woj ? 'e978c8e5-d903-4a89-b6b5-8d5da6c567ee' : '03155843-5705-436a-83e0-7715843fa860')
+    + '&leagueId=337bb869-0b42-484f-8eca-0c8842a13ec9'
+    + '&subLeague=' + (woj ? 'c164ca31-22e4-43fc-9e30-4f3bcc2b7d72' : znana.subLeague)
+    + '&enumType=' + (woj ? 'ZpnAndLeagueAndPlay' : 'LeagueAndPlay') + '&group=' + znana.group
+    + (woj ? '&voivodeship=' + woj : '') + '&isAdvanceMode=false&genderType=Male';
 }
 function otworzKolejkeGrupy(grupa){
   if(!grupa){ alert('Najpierw wybierz grupę.'); return; }
