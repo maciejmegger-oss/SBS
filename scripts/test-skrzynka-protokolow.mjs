@@ -26,7 +26,7 @@ sprawdz("wpuszcza tylko ŁNP i naszą stronę",
   /DOZWOLONE = \["https:\/\/www\.laczynaspilka\.pl", "https:\/\/laczynaspilka\.pl", "https:\/\/www\.scoutbasesystem\.com"\]/.test(serwer));
 sprawdz("odpowiada na zapytanie wstępne przeglądarki", /if \(req\.method === "OPTIONS"\) return res\.status\(204\)/.test(serwer));
 sprawdz("pusta treść odrzucana", /Pusta treść — nie ma czego zapisać/.test(serwer));
-sprawdz("ogromna paczka odrzucana z wyjaśnieniem", /tresc\.length > 2_000_000/.test(serwer) && /Za duża paczka/.test(serwer));
+sprawdz("ogromna paczka odrzucana z wyjaśnieniem", /Buffer\.byteLength\(tresc\) > LIMIT_BAJTOW/.test(serwer) && /Za duża paczka/.test(serwer));
 sprawdz("pusta skrzynka mówi, co zrobić", /najpierw zbierz kolejkę zakładką na ŁNP/.test(serwer));
 sprawdz("nowa zbiórka nadpisuje poprzednią (to skrzynka, nie archiwum)",
   /Prefer: "resolution=merge-duplicates"/.test(serwer));
@@ -38,29 +38,18 @@ sprawdz("wersja zakładki podbita, żeby panel pokazał nową", /SBS_ZBIERACZ="v
 
 console.log("\n3. Aplikacja odbiera jednym kliknięciem");
 sprawdz("przycisk w oknie protokołów", /data-x="ze-skrzynki"/.test(app));
-sprawdz("mówi, z kiedy jest zbiórka i ile waży", /Pobrałem zbiórkę z \$\{new Date\(d\.kiedy\)\.toLocaleString\('pl-PL'\)\}/.test(app));
-sprawdz("błąd serwera pokazany, nie połknięty", /komunikat = d\.error \|\| 'Nie udało się pobrać zebranych protokołów\.'/.test(app));
+sprawdz("mówi, z kiedy jest zbiórka", /zebrano \$\{esc\(p\.kiedy/.test(app));
+sprawdz("błąd serwera pokazany, nie połknięty", /throw new Error\(d\.error \|\| 'Nie udało się pobrać zebranych protokołów\.'\)/.test(app));
 sprawdz("wklejanie ręczne zostaje jako druga droga", /data-x="rozpoznaj"/.test(app));
 
-// KOLEJNOŚĆ W TYM JEDNYM KLIKNIĘCIU DECYDUJE O WSZYSTKIM.
-//
-// rysuj() nadpisuje całe wnętrze okna. Gdy treść wkładaliśmy do pola PRZED przerysowaniem,
-// ginęła razem ze starym polem i rozpoznawanie dostawało pustkę. A gdy w handlerze stała
-// linijka „wklejka = d.tresc" — zmiennej, której w tym oknie nie ma — przycisk w ogóle nie
-// dochodził do rozpoznawania i kończył na „Nie udało się połączyć ze skrzynką: wklejka is not
-// defined" (zgłoszone na żywo 06.10.2026, przy 98 protokołach IV ligi dolnośląskiej).
-const handler = (app.match(/data-x="ze-skrzynki"\]'\)\.forEach[\s\S]*?\n    \}\);/) || [""])[0];
-sprawdz("handler odnaleziony w źródle", handler.length > 200, "zmieniła się nazwa przycisku?");
-sprawdz("treść trafia do pola PO przerysowaniu okna",
-  handler.indexOf("rysuj();") < handler.indexOf("pole.value = d.tresc"),
-  "pole.value przed rysuj() — tekst przepadnie przy przerysowaniu");
-sprawdz("po włożeniu treści od razu rozpoznaje",
-  handler.indexOf("pole.value = d.tresc") < handler.lastIndexOf("rozpoznaj();"));
-// Komentarze odcinamy: w samym źródle stoi wyjaśnienie, co tu kiedyś było, i ono też zawiera
-// te słowa — inaczej test oblewałby się o własny komentarz.
-const handlerKod = handler.split("\n").filter((w) => !/^\s*\/\//.test(w)).join("\n");
-sprawdz("nie pisze do zmiennej, której w tym oknie nie ma",
-  !/\bwklejka\s*=/.test(handlerKod), "została linijka „wklejka = …\" — rzuci wyjątkiem");
+// WIELE GRUP NARAZ (26.12.2026): treść paczki idzie wprost do rozpoznania, z pominięciem pola tekstowego,
+// a paczka znika z listy dopiero po udanym zapisie i tylko wtedy, gdy wszystkie drużyny są rozpoznane.
+const pobierz = app.match(/async function pobierzPaczki\(\)[\s\S]*?\n  \}\n/)[0], zapisz = app.match(/async function zapiszPaczki\(\)[\s\S]*?\n  \}\n/)[0];
+sprawdz("pobiera spis, a potem każdą grupę osobno", /lista=1/.test(pobierz) && /grupa=/.test(pobierz));
+sprawdz("rozpoznaje treść paczki, nie pole tekstowe", /rozpoznaj\(p\.tresc\)/.test(app));
+sprawdz("każda grupa zapisuje się zwykłą, chronioną drogą", /await zapisz\(\)/.test(zapisz));
+sprawdz("nieudany zapis i nierozpoznana drużyna zostawiają paczkę w skrzynce",
+  zapisz.indexOf("if(!s){") < zapisz.indexOf("storage.set(ODEBRANE") && zapisz.indexOf("p.nieznane.length") < zapisz.indexOf("storage.set(ODEBRANE"));
 
 console.log(bledy ? `\n${bledy} BŁĘDÓW` : "\nWszystko przeszło.");
 process.exit(bledy ? 1 : 0);

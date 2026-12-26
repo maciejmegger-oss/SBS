@@ -8465,8 +8465,10 @@ function grupaZAdresuLnp(zrodlo){
 
 function openProtokolMeczuModal(clubId, tekstZZewnatrz, zrodloLnp){
   const klub = DB.clubs.find(c=>c.id===clubId);
-  const grupa = klub ? klub.league
-    : (clubBrowse.group || grupaZAdresuLnp(zrodloLnp) || clubBrowse.top || '');
+  // Adres, z którego przyszły protokoły, wie więcej niż grupa akurat otwarta na ekranie.
+  let grupa = klub ? klub.league
+    : (grupaZAdresuLnp(zrodloLnp) || clubBrowse.group || clubBrowse.top || '');
+  const grupaOkna = grupa;
   const klubyGrupy = DB.clubs.filter(c=>wTychRozgrywkach(c.league, grupa));
   const naglowekOkna = klub ? klub.name : (grupa || 'wybrana grupa');
   const overlay = document.createElement('div');
@@ -8478,6 +8480,9 @@ function openProtokolMeczuModal(clubId, tekstZZewnatrz, zrodloLnp){
   // dopisanych zawodnikach migala przez ulamek sekundy i znikala.
   let komunikatKadrOstatni = '';
   let zapisKadr: Promise<any> = Promise.resolve();
+  // WIELE GRUP NARAZ. Każda czekająca paczka to osobna grupa z własnym adresem ŁNP: rozpoznajemy ją i
+  // zapisujemy po kolei tą samą drogą co jedną, a okno pokazuje wspólną listę („cicho" = bez rysowania).
+  let paczki: any[] = [], seria = false, cicho = false, podsumowanie: any = null;
   // Roczniki z bloku „### ROCZNIKI" — klucz to znormalizowane imię i nazwisko, wartość to rok.
   let rocznikiZWklejki: Record<string,{rok?:string, pozycja?:string}> = {};
   const kluczRocznika = (s)=> String(s||'').split(/\s+/).map(importNorm).filter(Boolean).sort().join(' ');
@@ -8510,13 +8515,34 @@ function openProtokolMeczuModal(clubId, tekstZZewnatrz, zrodloLnp){
     return klucze.size;
   };
 
+  const wyborKlubu = (s)=> `<div style="margin-top:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                <span class="note" style="margin:0;">To ten klub u nas:</span>
+                <select data-przypisz="${esc(s.nazwa)}" data-poziom="${esc(s.poziom||'')}" data-poziom-rozliczenia="${esc(s.poziomRozliczenia||'')}" ${seria?'disabled':''} style="font-size:12px;max-width:260px;">
+                  <option value="">— wybierz —</option>
+                  ${s.mozeZalozyc ? `<option value="__nowy__">➕ Załóż klub „${esc(s.nazwa)}"${s.poziom?` w: ${esc(s.poziom)}`:''}</option>` : ''}
+                  ${DB.clubs.slice().sort((a,b)=>a.name.localeCompare(b.name,'pl'))
+                    .map(c=>`<option value="${esc(c.id)}">${esc(c.name)}${c.league?` · ${esc(c.league)}`:''}</option>`).join('')}
+                </select>
+              </div>`;
+  const doZapisania = ()=> paczki.filter(p=> p.wynik && p.stan !== 'zapisana');
+  const listaPaczek = ()=> `<div style="max-height:380px;overflow:auto;border:1px solid var(--border);border-radius:8px;padding:8px;font-size:12.5px;">
+      ${paczki.map(p=>`<div data-paczka="${esc(p.grupa)}" style="padding:7px 0;border-bottom:1px solid var(--chalk-dim);">
+        <strong>${p.stan === 'zapisana' ? '✓ ' : p.stan === 'blad' ? '⚠️ ' : ''}${esc(p.nazwa)}</strong>
+        <span class="note">&middot; zebrano ${esc(p.kiedy ? new Date(p.kiedy).toLocaleString('pl-PL', { dateStyle:'short', timeStyle:'short' }) : '')}</span>
+        <div>${esc(p.opis || 'Czeka na rozpoznanie…')}</div>
+        ${(p.nieznane||[]).map(s=>`<div style="margin-top:4px;color:var(--clay-dark);"><strong>${esc(s.nazwa)}</strong>: ${esc(s.blad)}${/nie udało się odczytać/.test(s.blad) ? '' : wyborKlubu(s)}</div>`).join('')}
+        ${p.raport ? `<details style="margin-top:3px;"><summary>Szczegóły</summary><div class="note">${esc(p.raport)}</div></details>` : ''}
+      </div>`).join('')}</div>`;
+
   const rysuj = ()=>{
+    if(cicho) return;
     overlay.innerHTML = `
     <div class="modal" style="max-width:820px;">
-      <h3>📋 Protokoły meczów — ${esc(naglowekOkna)}</h3>
-      ${!klub && klubyGrupy.length ? `<p class="note" style="margin:-4px 0 6px;">Jedno wklejenie rozlicza <strong>wszystkie kluby tej grupy</strong> (${klubyGrupy.length}) — nie musisz wchodzić w żaden z osobna.</p>` : ''}
+      <h3>📋 Protokoły meczów — ${esc(paczki.length > 1 ? 'zebrane grupy: ' + paczki.length : paczki.length ? paczki[0].nazwa : naglowekOkna)}</h3>
+      ${!paczki.length && !klub && klubyGrupy.length ? `<p class="note" style="margin:-4px 0 6px;">Jedno wklejenie rozlicza <strong>wszystkie kluby tej grupy</strong> (${klubyGrupy.length}) — nie musisz wchodzić w żaden z osobna.</p>` : ''}
       <p class="note" style="margin-bottom:8px;">Zbierz mecze na <strong>Łączy nas piłka</strong> zakładką „⚡ Zbierz całą kolejkę", a tutaj naciśnij <strong style="font-size:14px;">Ctrl+V</strong> — rozpoznam od razu, nie musisz nawet klikać w pole. Odczytam skład, zmiany i minuty <strong>obu drużyn naraz</strong>, a mecz rozliczony wcześniej nie policzy się drugi raz.</p>
       ${(()=>{
+        if(paczki.length) return '';
         const zakres = zakresLicznika();
         if(!zakres) return zapisanychMeczow
           ? `<p class="note" style="margin-top:0;">W tym oknie zapisano <strong>${zapisanychMeczow}</strong> ${zapisanychMeczow===1?'mecz':'meczów'}.</p>`
@@ -8527,7 +8553,8 @@ function openProtokolMeczuModal(clubId, tekstZZewnatrz, zrodloLnp){
         <input type="checkbox" id="pm-dopisuj" ${dopisujBrak?'checked':''} style="margin-top:3px;">
         <span>Zakładaj kartoteki zawodnikom, których nie ma w bazie — z numerem, pozycją bramkarza i znacznikiem młodzieżowca z protokołu.</span>
       </label>
-      ${!wynik ? `<div style="background:var(--chalk);border:1px solid var(--chalk-dim);border-radius:8px;padding:12px 14px;margin-bottom:10px;">
+      ${paczki.length ? listaPaczek() : ''}
+      ${!wynik && !paczki.length ? `<div style="background:var(--chalk);border:1px solid var(--chalk-dim);border-radius:8px;padding:12px 14px;margin-bottom:10px;">
         <strong style="color:var(--heading);">To okno nie pobiera danych samo</strong>
         <p class="note" style="margin:4px 0 8px;">„Łączy nas piłka" pokazuje składy wyłącznie przeglądarce — serwer dostaje pustą stronę. Dlatego mecze zbiera zakładka, klikana na ŁNP. Zajmuje to trzy ruchy raz na kolejkę:</p>
         <ol class="note" style="margin:0;padding-left:18px;line-height:1.9;">
@@ -8537,7 +8564,7 @@ function openProtokolMeczuModal(clubId, tekstZZewnatrz, zrodloLnp){
         </ol>
         <p class="note" style="margin:8px 0 0;">Nie masz zakładki na pasku? Kliknij <strong>„🚀 Szybkie kopiowanie z ŁNP"</strong> i przeciągnij ją tam raz.</p>
       </div>` : ''}
-      <div class="field-wrap">
+      <div class="field-wrap" ${paczki.length ? 'hidden' : ''}>
         <textarea id="pm-tekst" rows="4" placeholder="(pole zapasowe — gdybyś miał protokoły w schowku, naciśnij tu Ctrl+V)" style="font-size:12px;font-family:monospace;"></textarea>
       </div>
       ${komunikat ? `<p class="note" style="color:var(--clay-dark);">${esc(komunikat)}</p>` : ''}
@@ -8582,15 +8609,7 @@ function openProtokolMeczuModal(clubId, tekstZZewnatrz, zrodloLnp){
             const doWyboru = !/nie udało się odczytać/.test(s.blad);
             return `<div style="padding:6px 0;color:var(--clay-dark);border-bottom:1px solid var(--chalk-dim);">
               <strong>${esc(s.nazwa)}</strong> — ${esc(s.blad)}
-              ${doWyboru ? `<div style="margin-top:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-                <span class="note" style="margin:0;">To ten klub u nas:</span>
-                <select data-przypisz="${esc(s.nazwa)}" data-poziom="${esc(s.poziom||'')}" data-poziom-rozliczenia="${esc(s.poziomRozliczenia||'')}" style="font-size:12px;max-width:260px;">
-                  <option value="">— wybierz —</option>
-                  ${s.mozeZalozyc ? `<option value="__nowy__">➕ Załóż klub „${esc(s.nazwa)}"${s.poziom?` w: ${esc(s.poziom)}`:''}</option>` : ''}
-                  ${DB.clubs.slice().sort((a,b)=>a.name.localeCompare(b.name,'pl'))
-                    .map(c=>`<option value="${esc(c.id)}">${esc(c.name)}${c.league?` · ${esc(c.league)}`:''}</option>`).join('')}
-                </select>
-              </div>` : ''}
+              ${doWyboru ? wyborKlubu(s) : ''}
             </div>`;
           }
           const grali = s.wiersze.filter(w=>w.zagral);
@@ -8615,11 +8634,13 @@ function openProtokolMeczuModal(clubId, tekstZZewnatrz, zrodloLnp){
         <span>
           <button class="secondary" data-x="zakladka" title="Jedno kliknięcie na stronie meczu zamiast zaznaczania całej strony">🔖 Szybkie kopiowanie z ŁNP</button>
           <button class="secondary" data-x="otworz-lnp" title="Otwiera kolejkę tej grupy na Łączy nas piłka — tam uruchamiasz zakładkę">↗ ${klub ? 'Otwórz mecze klubu' : 'Otwórz kolejkę w ŁNP'}</button>
-          <button class="secondary" data-x="ze-skrzynki" title="Pobierz protokoły zebrane przed chwilą zakładką — bez schowka i bez wklejania">⇩ Pobierz zebrane protokoły</button>
+          <button class="secondary" data-x="ze-skrzynki" ${seria?'disabled':''} title="Pobiera wszystkie zebrane grupy naraz — bez schowka i bez wklejania">⇩ Pobierz zebrane protokoły</button>
         </span>
         <span>
           <button class="secondary" data-x="zamknij">Zamknij</button>
-          ${wynik
+          ${paczki.length
+            ? `<button class="gold" data-x="zapisz-paczki" ${seria || !doZapisania().length ? 'disabled' : ''}>${seria ? 'Pracuję…' : doZapisania().length > 1 ? `Zapisz wszystkie grupy (${doZapisania().length})` : 'Zapisz protokoły'}</button>`
+            : wynik
             ? `<button class="gold" data-x="zapisz" ${pracuje?'disabled':''}>${pracuje?'Zapisuję…':'Zapisz protokoły'}</button>`
             // JEDEN RUCH ZAMIAST TRZECH. Zakładka na ŁNP i tak wrzuca protokoły do schowka —
             // klikanie w pole, Ctrl+V i dopiero „Rozpoznaj" to trzy ruchy na to samo. Ten przycisk
@@ -8635,32 +8656,8 @@ function openProtokolMeczuModal(clubId, tekstZZewnatrz, zrodloLnp){
     //
     // Zakładka wysyła zebrane protokoły także prosto na serwer (api/wklejka-lnp.js). Ten przycisk
     // je stamtąd bierze: żadnego kopiowania, żadnego Ctrl+V, żadnych blokad przeglądarki.
-    overlay.querySelectorAll('[data-x="ze-skrzynki"]').forEach(b=>b.onclick=async()=>{
-      const napis = b.textContent;
-      b.disabled = true; b.textContent = 'Pobieram…';
-      try{
-        const odp = await fetch('/api/wklejka-lnp');
-        const d = await odp.json().catch(()=>({}));
-        if(!odp.ok || !d.tresc){
-          komunikat = d.error || 'Nie udało się pobrać zebranych protokołów.';
-          b.disabled = false; b.textContent = napis; rysuj();
-          return;
-        }
-        // Najpierw przerysowujemy okno z komunikatem, a TREŚĆ wkładamy do pola dopiero potem —
-        // rysuj() nadpisuje całe wnętrze okna, więc tekst wstawiony wcześniej przepadałby razem
-        // ze starym polem i „Rozpoznaj" dostawałby pustkę. (Była tu też linijka „wklejka = …",
-        // której w tym oknie nie ma — rozpoznawanie czyta wprost z pola. Rzucała wyjątkiem
-        // „wklejka is not defined" i przycisk kończył na „Nie udało się połączyć ze skrzynką".)
-        komunikat = `Pobrałem zbiórkę z ${new Date(d.kiedy).toLocaleString('pl-PL')} (${Math.round(d.tresc.length/1024)} kB). Rozpoznaję…`;
-        rysuj();
-        const pole = overlay.querySelector('#pm-tekst') as HTMLTextAreaElement | null;
-        if(pole) pole.value = d.tresc;
-        rozpoznaj();
-      }catch(e){
-        komunikat = 'Nie udało się połączyć ze skrzynką: ' + String((e as Error).message || e);
-        b.disabled = false; b.textContent = napis; rysuj();
-      }
-    });
+    overlay.querySelectorAll('[data-x="ze-skrzynki"]').forEach(b=>b.onclick=()=>{ void pobierzPaczki(); });
+    overlay.querySelectorAll('[data-x="zapisz-paczki"]').forEach(b=>b.onclick=()=>{ void zapiszPaczki(); });
     overlay.querySelectorAll('[data-x="zakladka"]').forEach(b=>b.onclick=()=>openLnpBookmarkletModal());
     overlay.querySelectorAll('[data-x="otworz-lnp"]').forEach(b=>b.onclick=()=>{
       // Kolejność: link do KOLEJKI tej grupy (bo to z niej zakładka zbiera całą rundę naraz),
@@ -8769,13 +8766,13 @@ function openProtokolMeczuModal(clubId, tekstZZewnatrz, zrodloLnp){
       void saveSettings();
       komunikat = `Zapamiętałem: „${nazwaLnp}" na Łączy nas piłka to ${klub ? klub.name : 'wybrany klub'}`
         + `${klub && klub.league ? ` (${klub.league})` : ''}. Rozpoznaję protokoły jeszcze raz.`;
-      rozpoznaj();
+      if(paczki.length) void rozpoznajPaczki(komunikat); else rozpoznaj();
     });
     const chk = overlay.querySelector('#pm-dopisuj');
     if(chk) chk.onchange = ()=>{ dopisujBrak = chk.checked; };
     const pole = overlay.querySelector('#pm-tekst');
     // Pole trzyma ognisko także po rozpoznaniu — żeby kolejne Ctrl+V miało gdzie trafić.
-    if(pole && !pracuje) pole.focus();
+    if(pole && !pracuje && !paczki.length) pole.focus();
   };
 
   // Protokoły przysłane wprost ze strony ŁNP (zakładka) — wpadają tu bez udziału schowka
@@ -8808,10 +8805,11 @@ function openProtokolMeczuModal(clubId, tekstZZewnatrz, zrodloLnp){
     // nie widział żadnej reakcji i miał prawo sądzić, że wklejanie jest zepsute. Nowa wklejka
     // po prostu zastępuje poprzednie rozpoznanie; blokujemy ją tylko w trakcie samego zapisu,
     // żeby nie podmienić danych w połowie wysyłki.
-    if(pracuje) return;
+    if(pracuje || seria) return;
     const dane = (e.clipboardData || (window as any).clipboardData);
     const tekst = dane ? dane.getData('text') : '';
     if(!String(tekst||'').trim()) return;
+    if(paczki.length){ paczki = []; grupa = grupaOkna; rysuj(); }
     e.preventDefault();
     const pole = overlay.querySelector('#pm-tekst') as any;
     if(pole) pole.value = tekst;
@@ -8826,8 +8824,111 @@ function openProtokolMeczuModal(clubId, tekstZZewnatrz, zrodloLnp){
     if(wynik && wynik.length) void zapisz();
   });
 
-  function rozpoznaj(){
-    let tekst = (overlay.querySelector('#pm-tekst') as any).value.trim();
+  // POBIERAMY WSZYSTKIE CZEKAJĄCE GRUPY JEDNYM KLIKNIĘCIEM (zgłoszenie 26.12.2026: „trzeba każdą grupę
+  // pojedynczo"). Paczka znika z listy dopiero, gdy została zapisana w całości — poznajemy to po
+  // godzinie zebrania, więc nowa zbiórka tej samej grupy znowu się pokaże.
+  const ODEBRANE = 'scouting:wklejka_lnp_odebrane';
+  const czytajOdebrane = async()=>{ const w = await storage.get(ODEBRANE); return w ? JSON.parse(w.value) : {}; };
+  const zeSkrzynki = async(adres)=>{
+    const odp = await fetch('/api/wklejka-lnp' + adres);
+    const d = await odp.json().catch(()=>({}));
+    if(!odp.ok) throw new Error(d.error || 'Nie udało się pobrać zebranych protokołów.');
+    return d;
+  };
+  async function pobierzPaczki(){
+    if(seria || pracuje) return;
+    seria = true; wynik = null; paczki = []; komunikat = 'Sprawdzam, które grupy czekają…'; rysuj();
+    try{
+      const lista = (await zeSkrzynki('?lista=1')).paczki || [];
+      const odebrane = await czytajOdebrane();
+      const czekaja = lista.filter(x=> odebrane[x.grupa || 'bez'] !== x.kiedy);
+      if(!czekaja.length){
+        komunikat = lista.length
+          ? `Nic nowego nie czeka — wszystkie zebrane grupy są już zapisane (ostatnia zbiórka: ${new Date(lista[0].kiedy).toLocaleString('pl-PL')}).`
+          : 'Nic tu jeszcze nie ma — najpierw zbierz kolejkę zakładką na ŁNP.';
+        seria = false; rysuj(); return;
+      }
+      const nowe = czekaja.map(x=>{
+        const liga = grupaZAdresuLnp(x.zrodlo) || Object.keys(GRUPY_LNP).find(g=> GRUPY_LNP[g].group === x.grupa) || '';
+        return { ...x, liga, nazwa: liga || 'Grupa nieznana — rozpoznam po klubach', stan: 'czeka' };
+      }).sort((a,b)=> a.nazwa.localeCompare(b.nazwa, 'pl'));
+      paczki = nowe;
+      for(let i = 0; i < nowe.length; i += 4){
+        komunikat = `Pobieram zebrane grupy: ${i} z ${nowe.length}…`; rysuj();
+        await Promise.all(nowe.slice(i, i + 4).map(async p=>{
+          try{ const d = await zeSkrzynki(p.grupa ? '?grupa=' + p.grupa : ''); p.tresc = d.tresc; p.kiedy = d.kiedy; }
+          catch(e){ p.stan = 'blad'; p.opis = 'Nie udało się pobrać: ' + String((e as Error).message || e); }
+        }));
+      }
+      seria = false;
+      await rozpoznajPaczki('');
+    }catch(e){
+      seria = false; paczki = [];
+      komunikat = 'Nie udało się połączyć ze skrzynką: ' + String((e && (e as Error).message) || e); rysuj();
+    }
+  }
+  async function rozpoznajPaczki(wstep){
+    if(seria) return;
+    seria = true;
+    const robota = paczki.filter(p=> p.tresc && p.stan !== 'zapisana' || p.nieznane?.length);
+    for(let i = 0; i < robota.length; i++){
+      const p = robota[i];
+      komunikat = `Rozpoznaję: ${p.nazwa} (${i + 1} z ${robota.length})…`; rysuj();
+      await new Promise(r=>setTimeout(r, 20));
+      cicho = true;
+      try{
+        grupa = p.liga || (p.grupa ? '' : grupaOkna); wynik = null; komunikat = '';
+        rozpoznaj(p.tresc);
+        p.wynik = wynik; p.roczniki = rocznikiZWklejki; p.kadry = komunikatKadrOstatni; p.raport = komunikat; p.stan = 'czeka';
+        const strony = (wynik || []).flatMap(w=> w.strony || []);
+        const nazwy = new Set();
+        p.nieznane = strony.filter(s=>{ const k = importNorm(s.nazwa || ''); if(!s.blad || nazwy.has(k)) return false; nazwy.add(k); return true; });
+        const nowych = (wynik || []).filter(w=> (w.strony||[]).some(s=> !s.blad && (s.wiersze||[]).some(x=> x.zagral && !x.juzPoliczony))).length;
+        // Bufor zakładki bywa mieszany (śląska i wielkopolska w jednej paczce), więc nazwę mówią kluby.
+        const ligi = [...new Set(strony.map(s=> s.klub && s.klub.league).filter(Boolean))].sort();
+        if(ligi.length) p.nazwa = ligi.length > 3 ? ligi.slice(0, 3).join(', ') + ` i ${ligi.length - 3} innych` : ligi.join(', ');
+        p.opis = wynik ? `Meczów w paczce: ${wynik.length}, do zapisania: ${nowych}.` : 'Nie rozpoznałem w tej paczce żadnego protokołu.';
+      }catch(e){ p.wynik = null; p.stan = 'blad'; p.opis = 'Nie udało się rozpoznać: ' + String((e && (e as Error).message) || e); }
+      finally{ cicho = false; }
+    }
+    wynik = null; grupa = grupaOkna; seria = false;
+    const nieznanych = paczki.reduce((n,p)=> n + (p.nieznane||[]).length, 0);
+    komunikat = (wstep ? wstep + ' ' : '') + (nieznanych ? `Nierozpoznane drużyny: ${nieznanych}. Ich zawodnikom nic nie dopiszę, dopóki nie wskażesz klubu.` : '');
+    rysuj();
+  }
+  async function zapiszPaczki(){
+    const kolejka = doZapisania();
+    if(seria || !kolejka.length) return;
+    seria = true;
+    let przerwane = false;
+    for(let i = 0; i < kolejka.length && !przerwane; i++){
+      const p = kolejka[i];
+      komunikat = `Zapisuję: ${p.nazwa} (${i + 1} z ${kolejka.length}). Nie zamykaj tej karty…`; rysuj();
+      await new Promise(r=>setTimeout(r, 20));
+      cicho = true;
+      grupa = p.liga; wynik = p.wynik; rocznikiZWklejki = p.roczniki; komunikatKadrOstatni = p.kadry; zrodloLnp = p.zrodlo; podsumowanie = null;
+      await zapisz();
+      const s = podsumowanie, ponowiona = p.stan === 'blad';
+      p.raport = komunikat;
+      cicho = false;
+      if(!s){ p.stan = 'blad'; p.opis = 'Nie zapisana. ' + komunikat; przerwane = true; break; }
+      p.stan = 'zapisana'; p.wynik = null;
+      p.opis = (s.noweMecze ? `Zapisane mecze: ${s.noweMecze}, wpisy dorobku: ${s.dopisanych}${s.nowych ? `, nowi zawodnicy: ${s.nowych}` : ''}.` : ponowiona ? 'Zapisana przy ponowieniu.' : 'Nic nowego, wszystkie mecze były już rozliczone.')
+        + (s.braki.length ? ' Brakuje kolejek: ' + s.braki.slice(0, 6).map(b=> `${b.nazwa} ${b.wgrane}/${b.rozegrane}`).join(', ') + (s.braki.length > 6 ? ` i ${s.braki.length - 6} innych` : '') + '.' : '');
+      // Paczka z nierozpoznaną drużyną zostaje w skrzynce: po wskazaniu klubu wejdzie reszta.
+      if(p.nieznane.length){ p.opis += ' Paczka zostaje w skrzynce, bo są nierozpoznane drużyny.'; continue; }
+      try{ const o = await czytajOdebrane(); o[p.grupa || 'bez'] = p.kiedy; await storage.set(ODEBRANE, JSON.stringify(o)); }
+      catch(e){ console.warn('SBS: paczka zapisana, ale zostanie na liście', e); }
+    }
+    wynik = null; grupa = grupaOkna; seria = false;
+    const gotowe = paczki.filter(p=> p.stan === 'zapisana').length;
+    komunikat = (przerwane ? 'Przerwałem na błędzie, pozostałe grupy czekają. ' : '') + `Zapisane grupy: ${gotowe} z ${paczki.length}.` + (przerwane ? ' Kliknij zapis ponownie, a dokończę.' : ' Nic się nie podwoiło.');
+    rysuj();
+  }
+
+  function rozpoznaj(zPaczki?){
+    if(zPaczki === undefined) paczki = [];
+    let tekst = String(zPaczki !== undefined ? zPaczki : (overlay.querySelector('#pm-tekst') as any).value).trim();
     if(!tekst){ komunikat = 'Najpierw wklej stronę meczu.'; rysuj(); return; }
 
     // WKLEJONY ADRES TO NIE POMYŁKA DO ZGANIENIA, TYLKO GOTOWA ODPOWIEDŹ NA PYTANIE, KTÓRE
@@ -9062,7 +9163,7 @@ function openProtokolMeczuModal(clubId, tekstZZewnatrz, zrodloLnp){
     // pomorską sprzed godziny — protokoły rozpoznają się bez zarzutu, zapis nawet je przyjmie
     // (trafią do właściwych klubów), ale w otwartym klubie nie pojawi się ani jeden zawodnik.
     // Bez tego ostrzeżenia wygląda to jak awaria zapisu, a jest pomyłką w schowku.
-    if(klub){
+    if(klub && zPaczki === undefined){
       const strony = dobre.flatMap(p=>p.strony);
       const tenKlub = strony.some(s=>s.klub && s.klub.id === klub.id);
       const taGrupa = strony.some(s=>s.klub && s.klub.league === klub.league);
@@ -9119,7 +9220,7 @@ function openProtokolMeczuModal(clubId, tekstZZewnatrz, zrodloLnp){
 
   async function zapiszWewnetrznie(){
     let dopisanych = 0, nowych = 0, meczow = 0, rocznikow = 0, powtorzonych = 0, wKadrzeBezGry = 0, pozycji = 0;
-    const powtorzoneMecze = new Set();
+    const powtorzoneMecze = new Set(), noweMecze = new Set();
     const dzis = dzisiaj();
     const wKartotece = new Set(DB.players);
     wynik.forEach(protokol=>{
@@ -9229,7 +9330,7 @@ function openProtokolMeczuModal(clubId, tekstZZewnatrz, zrodloLnp){
         p.przebiegSezon = klub && klub.season ? klub.season : '';
         p.statsUpdatedAt = dzis;
         p.statsSource = 'protokół ŁNP';
-        dopisanych++;
+        dopisanych++; noweMecze.add(protokol.klucz);
       });
     });
     });
@@ -9263,6 +9364,7 @@ function openProtokolMeczuModal(clubId, tekstZZewnatrz, zrodloLnp){
     // Liczniki są zapamiętane sprzed zapisu — bez odświeżenia pokazałyby jako brak to, co właśnie weszło.
     odswiezIndeksy();
     const braki = brakujaceKolejkiPoWklejce(klubyWklejki);
+    podsumowanie = { noweMecze: noweMecze.size, dopisanych, nowych, braki };
     const oBrakach = braki.length
       ? ' Nadal brakuje kolejek: ' + braki.slice(0, 6).map(b=> `${b.nazwa} ${b.wgrane}/${b.rozegrane}`).join(', ')
         + (braki.length > 6 ? ` i ${braki.length - 6} innych klubów` : '')
@@ -24868,9 +24970,10 @@ function przetworzProtokolLnp(rawText, adresMeczu, grupaOkna){
     const rywalStrony = (druzyny.find(d=>d !== nazwa) || '');
     const uSiebieStrona = druzyny[0] === nazwa;
 
+    // Kadra klubu raz na drużynę: przy 16 grupach szukanie każdego nazwiska w całej bazie trwało minuty.
+    const kadraKlubu = DB.players.filter(p=>p.clubId===klub.id);
     const wiersze = dane.zawodnicy.map(z=>{
-      const zawodnik = DB.players.find(p=>p.clubId===klub.id
-        && importNorm(p.firstName+p.lastName) === importNorm(z.firstName+z.lastName));
+      const zawodnik = kadraKlubu.find(p=> importNorm(p.firstName+p.lastName) === importNorm(z.firstName+z.lastName));
       // TA SAMA REGUŁA CO PRZY ZAPISIE — inaczej okno pokazywałoby jako nowe mecze, których zapis
       // i tak nie policzy (albo odwrotnie: jako policzone te, których brakuje). Klucz z wklejki
       // bywa inny przy każdym zebraniu, więc obok niego patrzymy na klucz własny: sezon, rywal
