@@ -13398,16 +13398,21 @@ function klubyToSamo(a, b){
   return true;
 }
 
-async function dociagnijZTransfermarktu(t){
+async function dociagnijZTransfermarktu(t, opcje: any = {}){
+  const zrodlo = opcje.zrodlo || 'powołanie';
   const pasek = document.getElementById('pm-tm-auto');
-  const powiedz = (html)=>{ const p = document.getElementById('pm-tm-auto'); if(p) p.innerHTML = html; };
   if(!pasek) return;
+  const powiedz = (html)=>{ pasek.innerHTML = html; };
+  // Odpowiedź bywa po kilku sekundach, a wtedy na ekranie może już stać formularz INNEGO zawodnika.
+  // Pola mają te same identyfikatory, więc bez tego sprawdzenia dostałby cudzego menedżera i wzrost.
+  const zamkniete = ()=> !pasek.isConnected;
   const nazwa = `${t.firstName||''} ${t.lastName||''}`.trim();
   if(nazwa.length < 3){ powiedz(''); return; }
   powiedz('<span class="note">Szukam na Transfermarkcie…</span>');
   try{
     const odp = await fetch('/api/tm-szukaj?szukaj=' + encodeURIComponent(nazwa));
     const d = await odp.json().catch(()=>({}));
+    if(zamkniete()) return;
     if(!odp.ok || d.error){ powiedz(`<span class="note">Transfermarkt niedostępny: ${esc(String(d.error||odp.status))}. Uzupełnij ręcznie.</span>`); return; }
     const kand = d.kandydaci || [];
     if(!kand.length){ powiedz('<span class="note">Nie znalazłem tego nazwiska na Transfermarkcie — uzupełnij ręcznie.</span>'); return; }
@@ -13421,7 +13426,14 @@ async function dociagnijZTransfermarktu(t){
     powiedz('<span class="note">Czytam profil…</span>');
     const odp2 = await fetch('/api/transfermarkt?url=' + encodeURIComponent(profil.url));
     const p = await odp2.json().catch(()=>({}));
+    if(zamkniete()) return;
     if(!odp2.ok || p.error){ powiedz(`<span class="note">Znalazłem profil, ale nie dało się go odczytać: ${esc(String(p.error||odp2.status))}.</span>`); return; }
+
+    // Znamy datę urodzenia, a serwis podaje inną: to ktoś inny o tym samym nazwisku, więc nie bierzemy nic.
+    if(t.birthDate && p.dataUrodzenia && p.dataUrodzenia.length === 10 && p.dataUrodzenia !== t.birthDate){
+      powiedz(`<span class="note">Na Transfermarkcie jest <a class="ext-link" href="${esc(profil.url)}" target="_blank" rel="noopener">${esc(profil.nazwa)} ↗</a>, ale z inną datą urodzenia (${esc(p.dataUrodzenia)}). Nic nie wpisałem, uzupełnij ręcznie.</span>`);
+      return;
+    }
 
     // UZUPEŁNIAMY TYLKO PUSTE POLA. To, co skaut zdążył wpisać, jest jego decyzją i ma pierwszeństwo
     // przed cudzym serwisem.
@@ -13444,16 +13456,30 @@ async function dociagnijZTransfermarktu(t){
     const selNoga = document.getElementById('pm-foot') as HTMLSelectElement | null;
     if(selNoga && p.noga && Array.from(selNoga.options).some(o=>o.value === p.noga)){ selNoga.value = p.noga; wpisane.push('noga'); }
 
+    // MENEDŻER. Pusta odpowiedź znaczy „serwis nie podaje", a nie „nie ma" — wtedy pole zostaje nieruszone.
+    let oMenedzerze = '';
+    if(opcje.menedzer){
+      const okno = pasek.closest('.modal-overlay') as HTMLElement | null;
+      const tak = okno && okno.querySelector<HTMLInputElement>('input[name="pm-agent"][value="tak"]');
+      if(p.menadzer && tak && okno.dataset.agentOdpowiedziano !== '1'){
+        tak.checked = true;
+        (okno.querySelector('#pm-agency-wrap') as HTMLElement).style.display = '';
+        wstaw('pm-agency', p.menadzer + (p.menadzerLink ? ' ' + p.menadzerLink : ''));
+        wpisane.push('menedżer');
+      }
+      oMenedzerze = p.menadzer ? `<br>Menedżer: <strong>${esc(p.menadzer)}</strong>` : '<br>Transfermarkt nie podaje menedżera tego zawodnika.';
+    }
+
     const zgodnyKlub = t.club && p.klub ? klubyToSamo(t.club, p.klub) : null;
     const oKlubie = p.klub
       ? (zgodnyKlub === false
-        ? `<br><strong style="color:var(--clay-dark);">Uwaga — kluby się różnią:</strong> powołanie mówi „${esc(t.club)}", Transfermarkt „${esc(p.klub)}". Sprawdź, czy to ten sam zawodnik.`
-        : `<br>Klub na Transfermarkcie: <strong>${esc(p.klub)}</strong>${zgodnyKlub ? ' — zgadza się z powołaniem.' : ''}`)
+        ? `<br><strong style="color:var(--clay-dark);">Uwaga — kluby się różnią:</strong> ${zrodlo} mówi „${esc(t.club)}", Transfermarkt „${esc(p.klub)}". Sprawdź, czy to ten sam zawodnik.`
+        : `<br>Klub na Transfermarkcie: <strong>${esc(p.klub)}</strong>${zgodnyKlub ? (opcje.zrodlo ? ' — zgadza się z listą.' : ' — zgadza się z powołaniem.') : ''}`)
       : '';
     powiedz(`<div class="note">Uzupełniono z <a class="ext-link" href="${esc(profil.url)}" target="_blank" rel="noopener">${esc(profil.nazwa)} ↗</a>:
       ${wpisane.length ? esc(wpisane.join(', ')) : 'nic nowego — pola były już wypełnione'}.
       ${p.dataUrodzenia && p.dataUrodzenia.length !== 10 ? 'Serwis podaje tylko rocznik, bez pełnej daty. ' : ''}
-      ${oKlubie}</div>`);
+      ${oMenedzerze}${oKlubie}</div>`);
   }catch(e){
     powiedz(`<span class="note">Nie udało się połączyć z Transfermarktem: ${esc(String((e && (e as Error).message) || e))}.</span>`);
   }
@@ -19642,14 +19668,15 @@ function openPlayerModal(id, presetClubId, prefillData){
   overlay.className = 'modal-overlay';
   overlay.innerHTML = `
   <div class="modal">
-    <h3>${isNew? (prefillData? 'Pełny profil zawodnika (z zakładki Talent)':'Nowy zawodnik') : 'Edytuj zawodnika'}</h3>
+    <h3>${isNew? (prefillData? esc(prefillData.tytulOkna || 'Pełny profil zawodnika (z zakładki Talent)'):'Nowy zawodnik') : 'Edytuj zawodnika'}</h3>
     <div class="grid grid-2">
       <div class="field-wrap"><label class="field">Imię</label><input id="pm-first" value="${p?esc(p.firstName):''}"></div>
       <div class="field-wrap"><label class="field">Nazwisko</label><input id="pm-last" value="${p?esc(p.lastName):''}"></div>
     </div>
     <div class="grid grid-2">
       <div class="field-wrap"><label class="field">Data urodzenia</label><input type="date" id="pm-birth" value="${p&&p.birthDate?p.birthDate:''}"></div>
-      <div class="field-wrap"><label class="field">Pozycja</label><select id="pm-position">${DB.settings.positions.map(x=>`<option ${p&&p.position===x?'selected':''}>${esc(x)}</option>`).join('')}</select></div>
+      <div class="field-wrap"><label class="field">Pozycja</label><select id="pm-position">${/* Pozycji spoza listy (np. samo „Pomocnik") nie wolno po cichu zamienić na pierwszą z brzegu, czyli Bramkarza. */
+        p && !DB.settings.positions.includes(p.position) ? `<option value="${esc(p.position||'')}" selected>${esc(p.position || '— nie określono —')}</option>` : ''}${DB.settings.positions.map(x=>`<option ${p&&p.position===x?'selected':''}>${esc(x)}</option>`).join('')}</select></div>
     </div>
     <div class="grid grid-4">
       <div class="field-wrap"><label class="field">Noga</label><select id="pm-foot"><option ${p&&p.foot==='Prawa'?'selected':''}>Prawa</option><option ${p&&p.foot==='Lewa'?'selected':''}>Lewa</option><option ${p&&p.foot==='Obie'?'selected':''}>Obie</option></select></div>
@@ -20302,6 +20329,12 @@ function attachHandlers(){
   main.querySelectorAll<HTMLSelectElement>('select[data-wolni-filtr]').forEach(sel=>sel.onchange=()=>{
     wolniFiltr[sel.dataset.wolniFiltr] = sel.value; render();
   });
+  main.querySelectorAll<HTMLElement>('[data-action="wolny-otworz"]').forEach(el=>el.addEventListener('click', (e)=>{
+    // Wiersz pomija kliknięcia w linki i przyciski, a przycisk nie oddaje kliknięcia wierszowi — inaczej okno otwierałoby się dwa razy.
+    if(el.tagName === 'TR' && (e.target as HTMLElement).closest('button, a')) return;
+    e.stopPropagation();
+    otworzWolnego(Number(el.dataset.nr));
+  }));
   main.querySelectorAll<HTMLElement>('[data-action="wolni-wyczysc"]').forEach(b=>b.onclick=()=>{ wolniFiltr = {...WOLNI_FILTR_PUSTY}; render(); });
   const agencySearchInput = main.querySelector('#agency-search');
   pisanieZOdroczeniem(agencySearchInput, (v)=>{ agencySearchQuery = v; });
@@ -26342,7 +26375,7 @@ function drukujListeAgencji(){
 //
 // Lista powstaje poza aplikacją: codzienny przegląd wiadomości transferowych zapisuje plik JSON,
 // a scripts/wczytaj-wolnych-zawodnikow.mjs przenosi go do src/data (bez pozycji niepotwierdzonych).
-// Widok tylko pokazuje — niczego nie zapisuje w bazie ani nie dopisuje do kartotek.
+// Sama lista niczego nie zapisuje. Klik w wiersz otwiera kartotekę zawodnika, a gdy jej nie ma — formularz nowej.
 const WOLNI_FILTR_PUSTY = { szukaj:'', kategoria:'', liga:'', pozycja:'', kolejnosc:'najnowsze' };
 let wolniFiltr: any = { ...WOLNI_FILTR_PUSTY };
 const WOLNI_KOLOR = {
@@ -26374,26 +26407,105 @@ function wolniWidoczni(){
 }
 
 // Kartoteka tego samego człowieka w naszej bazie. Samo nazwisko nie wystarcza (Kacprów Nowaków
-// jest kilku), więc musi się zgadzać także data urodzenia, a gdy jej w kartotece brak — rocznik.
+// jest kilku). Pewne są kolejno: ten sam profil na 90minut, ta sama data urodzenia, ten sam rocznik
+// (kartoteki bez dnia i miesiąca albo z zastępczym 1 stycznia), a przy karcie bez żadnej daty — ten sam klub.
 // Wynik trzymamy do zmiany indeksu szukania, bo przejście po całej bazie przy każdej literze to za dużo.
 let kartotekiWolnych: any = null;
-function kartotekaWolnego(z){
+const id90minut = (link)=> (String(link||'').match(/90minut\.pl\/kariera\.php\?(?:[^#]*&)?id=(\d+)/i) || [])[1] || '';
+function imiennicyWolnego(z){
   const indeks = zbudujIndeksSzukania();
   if(!kartotekiWolnych || kartotekiWolnych.indeks !== indeks){
     const szukani = new Set(WOLNI_ZAWODNICY.zawodnicy.map(w=>szukajNorm(w.zawodnik)));
     const wgNazwy = new Map();
     DB.players.forEach(p=>{
       const klucz = szukajNorm(`${p.firstName||''} ${p.lastName||''}`);
-      if(!szukani.has(klucz)) return;
+      if(!szukani.has(klucz) || !maDostepDoZawodnika(p)) return;
       if(!wgNazwy.has(klucz)) wgNazwy.set(klucz, []);
       wgNazwy.get(klucz).push(p);
     });
     kartotekiWolnych = { indeks, wgNazwy };
   }
-  if(!z.data_urodzenia) return null;
-  const osoby = kartotekiWolnych.wgNazwy.get(szukajNorm(z.zawodnik)) || [];
-  return osoby.find(p=>p.birthDate === z.data_urodzenia)
-    || osoby.find(p=>!p.birthDate && String(p.birthYear||'') === z.data_urodzenia.slice(0,4)) || null;
+  return kartotekiWolnych.wgNazwy.get(szukajNorm(z.zawodnik)) || [];
+}
+function kartotekaWolnego(z){
+  const osoby = imiennicyWolnego(z);
+  if(!osoby.length) return null;
+  const id90 = id90minut(z.profil_90minut);
+  const ur = String(z.data_urodzenia || '');
+  const tylkoRok = (p)=> !p.birthDate || /-01-01$/.test(p.birthDate);
+  const rok = (p)=> String(p.birthYear || String(p.birthDate||'').slice(0,4) || '');
+  const jedyny = (lista)=> lista.length === 1 ? lista[0] : null;
+  return (id90 && osoby.find(p=> id90minut(adres90minut(p)) === id90))
+    || (ur && osoby.find(p=> p.birthDate === ur))
+    || (ur && jedyny(osoby.filter(p=> tylkoRok(p) && rok(p) === ur.slice(0,4))))
+    || jedyny(osoby.filter(p=> !rok(p) && klubyToSamo(clubName(p.clubId), klubWolnego(z))))
+    || null;
+}
+// „Lechia Gdańsk (były klub)" → „Lechia Gdańsk"
+function klubWolnego(z){ return String(z.klub || '').replace(/\s*\([^)]*\)\s*$/, ''); }
+
+// ZAWODNIK Z LISTY, KTÓREGO NIE MA JESZCZE W KARTOTECE.
+//
+// Klik otwiera ten sam formularz co „+ Nowy zawodnik", wypełniony tym, co wiemy z listy. Do bazy nic
+// nie trafia, dopóki skaut nie kliknie „Zapisz". Menedżera, wzrost i nogę dobiera w tle Transfermarkt.
+const POZYCJE_WOLNYCH = { 'Prawy obrońca':'Obrońca prawy', 'Lewy obrońca':'Obrońca lewy', 'Środkowy obrońca':'Obrońca środkowy',
+  'Lewoskrzydłowy':'Skrzydłowy lewy', 'Prawoskrzydłowy':'Skrzydłowy prawy' };
+const POZIOMY_WOLNYCH = { 'Ekstraklasa':'Ekstraklasa', '1. liga':'I liga', '2. liga':'II liga', '3. liga':'III liga' };
+function otworzWolnego(nr){
+  const z: any = WOLNI_ZAWODNICY.zawodnicy[nr];
+  if(!z) return;
+  const imiennicy = imiennicyWolnego(z);
+  if(imiennicy.length) openImiennicyModal(z, imiennicy);
+  else nowyProfilWolnego(z);
+}
+function nowyProfilWolnego(z){
+  if(!nieDlaKlienta('Tego zawodnika nie ma jeszcze w kartotece.')) return;
+  const [imie, ...reszta] = z.zawodnik.split(' ');
+  const bezKlubu = /pożegnał/.test(z.kategoria) || klubWolnego(z) !== z.klub;
+  // Klub bywa u nas zapisany jeszcze w lidze z zeszłego sezonu — wtedy wystarcza dokładna nazwa, byle seniorska.
+  const klub = bezKlubu ? null : dopasujKlubDoNazwy(klubWolnego(z), null, POZIOMY_WOLNYCH[z.liga] || '')
+    || DB.clubs.find(c=> importNorm(c.name) === importNorm(klubWolnego(z)) && Object.values(POZIOMY_WOLNYCH).includes(topLevelOf(c.league)));
+  promotingTalentId = null;
+  openPlayerModal(null, klub ? klub.id : null, {
+    tytulOkna: 'Nowy profil zawodnika (z listy Wolni Zawodnicy)',
+    firstName: imie, lastName: reszta.join(' '),
+    birthDate: z.data_urodzenia || '',
+    position: POZYCJE_WOLNYCH[z.pozycja] || z.pozycja || '',
+    lnpLink: z.profil_90minut || '',
+    scout: currentScout,
+    notes: [`${z.kategoria}: ${z.klub} (${z.liga}), stan na ${z.data_informacji}`,
+      z.kontrakt_do ? 'Kontrakt do ' + z.kontrakt_do : '', z.nowy_klub ? 'Nowy klub: ' + z.nowy_klub : '',
+      z.uwagi, z.zrodlo ? 'Źródło: ' + z.zrodlo : ''].filter(Boolean).join('. '),
+  });
+  dociagnijZTransfermarktu({ firstName: imie, lastName: reszta.join(' '), club: klubWolnego(z), birthDate: z.data_urodzenia || '' },
+    { zrodlo: 'lista', menedzer: true });
+}
+// Ktoś o tym nazwisku już jest w bazie, ale dane nie potwierdzają, że to ta sama osoba. Decyduje człowiek:
+// ciche otwarcie cudzej karty jest równie złe jak założenie drugiej kartoteki temu samemu zawodnikowi.
+function openImiennicyModal(z, imiennicy){
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  overlay.innerHTML = `
+  <div class="modal">
+    <h3>${esc(z.zawodnik)}: czy to ten zawodnik?</h3>
+    <p class="note">Na liście: ${esc([z.data_urodzenia ? 'ur. ' + z.data_urodzenia : 'brak daty urodzenia', z.klub].join(', '))}. W kartotece jest już ktoś o tym nazwisku, ale dane się nie zgadzają.</p>
+    <table><tbody>${imiennicy.map(p=>`<tr>
+      <td><strong>${esc(p.lastName)}</strong> ${esc(p.firstName)}</td>
+      <td>${esc(p.birthDate || p.birthYear || 'brak rocznika')}</td>
+      <td>${esc(clubName(p.clubId))}</td>
+      <td><button type="button" class="link-btn" data-imiennik="${esc(p.id)}">Otwórz profil</button></td></tr>`).join('')}</tbody></table>
+    <div class="modal-actions">
+      <button class="secondary" data-action="close-modal">Anuluj</button>
+      ${czyKlient() ? '' : '<button class="gold" id="wolny-nowy-profil">To inna osoba, nowy profil</button>'}
+    </div>
+  </div>`;
+  document.body.appendChild(overlay);
+  wireLastModal();
+  overlay.querySelectorAll<HTMLElement>('[data-imiennik]').forEach(b=>b.onclick=()=>{
+    overlay.remove(); viewingPlayerId = b.dataset.imiennik; currentView = 'players'; render();
+  });
+  const nowy = overlay.querySelector<HTMLElement>('#wolny-nowy-profil');
+  if(nowy) nowy.onclick = ()=>{ overlay.remove(); nowyProfilWolnego(z); };
 }
 
 function viewWolniZawodnicy(){
@@ -26415,19 +26527,22 @@ function viewWolniZawodnicy(){
 
   const wiersze = lista.map((z,i)=>{
     const p = kartotekaWolnego(z);
-    return `<tr>
+    const agencja = p && p.hasAgent ? (agencyById(p.agencyId) || {}).name || String(p.agencyName||'').replace(/https?:\/\/\S+/g,'').replace(/[\s\-–—:]+$/,'') : '';
+    return `<tr class="player-row" ${p ? `data-action="row-open-player" data-id="${esc(p.id)}"` : `data-action="wolny-otworz" data-nr="${wszyscy.indexOf(z)}"`}
+      style="cursor:pointer;" title="${p ? 'Kliknij, aby otworzyć profil' : 'Nie ma jeszcze profilu w SBS. Kliknij, aby go założyć'}">
       <td style="color:var(--ink-soft);font-size:12px;text-align:right;">${i+1}</td>
-      <td><strong>${esc(z.zawodnik)}</strong>${z.dodano === WOLNI_ZAWODNICY.aktualizacja ? ' <span class="badge tab-chip" title="Dopisany przy ostatniej aktualizacji">Nowy</span>' : ''}
+      <td><button type="button" class="wolny-nazwisko" ${p ? `data-action="open-player-profile" data-id="${esc(p.id)}"` : `data-action="wolny-otworz" data-nr="${wszyscy.indexOf(z)}"`}>${esc(z.zawodnik)}</button>${z.dodano === WOLNI_ZAWODNICY.aktualizacja ? ' <span class="badge tab-chip" title="Dopisany przy ostatniej aktualizacji">Nowy</span>' : ''}
         <span class="club-sub" style="display:block;">${esc(z.pozycja || 'pozycja nieznana')}</span></td>
       <td style="text-align:right;">${esc(wiekWolnego(z) || '—')}</td>
       <td>${esc(z.klub)}<span class="club-sub" style="display:block;">${esc(z.liga)}</span></td>
       <td><span class="badge ${WOLNI_KOLOR[z.kategoria] || 'tab-chip'}">${esc(z.kategoria)}</span>
         ${z.kontrakt_do ? `<span class="club-sub" style="display:block;margin-top:3px;">kontrakt do ${esc(data(z.kontrakt_do))}</span>` : ''}</td>
+      <td>${p ? agentToggleHtml(p) + (agencja ? `<span class="club-sub" style="display:block;">${esc(agencja)}</span>` : '') : '<span class="club-sub">brak profilu</span>'}</td>
       <td>${esc(z.nowy_klub || '—')}</td>
       <td style="min-width:190px;">${esc(z.uwagi)}
         <span class="club-sub" style="display:block;">${esc(data(z.data_informacji))} · ${z.pewnosc === 'Klub' ? 'potwierdził klub' : 'wg mediów'}</span>
         ${odnosnik(z.zrodlo, 'Źródło')} ${odnosnik(z.profil_90minut, '90minut')}
-        ${p ? `<button class="link-btn" data-action="view-player" data-id="${esc(p.id)}" title="Otwórz kartotekę tego zawodnika w SBS">Kartoteka</button>` : ''}</td>
+        ${!p && !czyKlient() ? `<button class="link-btn" data-action="wolny-otworz" data-nr="${wszyscy.indexOf(z)}">+ Załóż profil</button>` : ''}</td>
     </tr>`;
   }).join('');
 
@@ -26454,8 +26569,8 @@ function viewWolniZawodnicy(){
   <div class="card tabela-przewijana wolni-tabela" style="padding:0;">
     <table>
       <thead><tr><th style="width:34px;text-align:right;">Lp.</th><th>Zawodnik</th><th style="text-align:right;">Wiek</th>
-        <th>Ostatni klub</th><th>Status</th><th>Nowy klub</th><th>Informacja</th></tr></thead>
-      <tbody>${wiersze || '<tr><td colspan="7"><div class="empty">Brak zawodników pasujących do filtrów.</div></td></tr>'}</tbody>
+        <th>Ostatni klub</th><th>Status</th><th>Menedżer</th><th>Nowy klub</th><th>Informacja</th></tr></thead>
+      <tbody>${wiersze || '<tr><td colspan="8"><div class="empty">Brak zawodników pasujących do filtrów.</div></td></tr>'}</tbody>
     </table>
   </div>`;
 }

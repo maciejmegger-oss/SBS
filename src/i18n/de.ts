@@ -812,6 +812,11 @@ export const DE: Record<string, string> = {
   'Obecnie': 'Derzeit',
 
   // ---- Wolni Zawodnicy ----
+  'brak profilu': 'kein Profil',
+  '+ Załóż profil': '+ Profil anlegen',
+  'To inna osoba, nowy profil': 'Andere Person, neues Profil',
+  'Nowy profil zawodnika (z listy Wolni Zawodnicy)': 'Neues Spielerprofil (aus der Liste Vereinslose Spieler)',
+  'Nie ma jeszcze profilu w SBS. Kliknij, aby go założyć': 'Noch kein SBS-Profil. Zum Anlegen klicken',
   'Wolni Zawodnicy': 'Vereinslose Spieler',
   'Szukaj zawodnika lub klubu': 'Spieler oder Verein suchen',
   'Status: wszystkie': 'Status: alle',

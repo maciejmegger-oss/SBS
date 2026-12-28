@@ -813,6 +813,11 @@ export const EN: Record<string, string> = {
   'Obecnie': 'Currently',
 
   // ---- Wolni Zawodnicy ----
+  'brak profilu': 'no profile',
+  '+ Załóż profil': '+ Create profile',
+  'To inna osoba, nowy profil': 'Different person, new profile',
+  'Nowy profil zawodnika (z listy Wolni Zawodnicy)': 'New player profile (from the Free Agents list)',
+  'Nie ma jeszcze profilu w SBS. Kliknij, aby go założyć': 'No SBS profile yet. Click to create one',
   'Wolni Zawodnicy': 'Free Agents',
   'Szukaj zawodnika lub klubu': 'Search for a player or club',
   'Status: wszystkie': 'Status: all',
